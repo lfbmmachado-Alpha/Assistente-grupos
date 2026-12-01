@@ -440,8 +440,8 @@ export async function painelLeituras() {
   const hoje = hojeBR();
   const mes = hoje.slice(0, 7);
   const s = await situacao(hoje);
-  const leit = (await q(`SELECT chave, data::text AS data FROM leituras WHERE to_char(data, 'YYYY-MM') = $1`, [mes])).rows;
-  const feitasMes = new Map(leit.map((l) => [l.chave, l.data]));
+  const leit = (await q(`SELECT chave, data::text AS data, quem FROM leituras WHERE to_char(data, 'YYYY-MM') = $1`, [mes])).rows;
+  const feitasMes = new Map(leit.map((l) => [l.chave, l]));
   const pessoas = new Map();
   for (const i of s.itens) {
     const feita = feitasMes.get(i.chave);
@@ -449,15 +449,16 @@ export async function painelLeituras() {
     const prevista = i.feita ? i.feita.data : i.alvo;
     if (!feita && !(prevista && prevista.slice(0, 7) <= mes)) continue;
     const p = i.responsavel || 'Sem responsável';
-    const x = pessoas.get(p) || { nome: p, total: 0, feitas: 0, atrasadas: [], semana: [], depois: [] };
+    const x = pessoas.get(p) || { nome: p, total: 0, feitas: 0, atrasadas: [], semana: [], depois: [], feitasLista: [] };
     x.total++;
-    if (feita) x.feitas++;
+    if (feita) { x.feitas++; x.feitasLista.push({ nome: titulo(i.nome), data: ddmm(feita.data), dia: diaSem(feita.data), quem: feita.quem || '', ord: feita.data }); }
     else if (i.estado === 'atrasada') x.atrasadas.push(titulo(i.nome));
     else if (i.estado === 'semana') x.semana.push(titulo(i.nome));
     else x.depois.push(titulo(i.nome));
     pessoas.set(p, x);
   }
   const lista = [...pessoas.values()].sort((a, b) => a.nome.localeCompare(b.nome));
+  lista.forEach((x) => x.feitasLista.sort((a, b) => a.ord.localeCompare(b.ord)));
   const total = lista.reduce((t, x) => t + x.total, 0);
   const feitas = lista.reduce((t, x) => t + x.feitas, 0);
   return { mes: `${mes.slice(5, 7)}/${mes.slice(0, 4)}`, total, feitas, pessoas: lista };

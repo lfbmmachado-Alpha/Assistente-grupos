@@ -353,6 +353,37 @@ function escreverPainel(ss, P, quando) {
   total('Total', L.feitas, L.total, atrasadas || '—');
   lin++;
 
+  // ---- leituras já feitas no mês (uma linha por leitura, agrupadas por responsável)
+  secao('Leituras feitas no mês', L.mes + '  ·  ' + L.feitas + ' de ' + L.total);
+  const feitasTodas = [];
+  (L.pessoas || []).forEach((p) => (p.feitasLista || []).forEach((f) => feitasTodas.push([p.nome, f.nome, f.dia + ' ' + f.data, f.quem || '—'])));
+  r.getRange(lin, PC.NOME, 1, 4).setValues([['Responsável', 'Condomínio', 'Data', 'Quem fez']]);
+  r.getRange(lin, PC.FEITAS, 1, 3).merge();
+  r.getRange(lin, PC.NOME, 1, 8).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL);
+  r.getRange(lin, PC.NOME, 1, 1).setValue('Responsável');
+  r.getRange(lin, PC.FEITAS).setValue('Condomínio');
+  r.getRange(lin, PC.BARRA).setValue('Data').setHorizontalAlignment('center');
+  r.getRange(lin, PC.EXTRA).setValue('Quem fez').setHorizontalAlignment('center');
+  r.getRange(lin, PC.LISTA, 1, 2).merge().setValue('').setBackground(AZUL);
+  r.setRowHeight(lin, 28);
+  lin++;
+  if (feitasTodas.length) {
+    feitasTodas.forEach((f, i) => {
+      r.getRange(lin, PC.NOME).setValue(f[0]).setFontWeight('bold');
+      r.getRange(lin, PC.FEITAS, 1, 3).merge().setValue(f[1]);
+      r.getRange(lin, PC.BARRA).setValue(f[2]).setHorizontalAlignment('center');
+      r.getRange(lin, PC.EXTRA).setValue(f[3]).setHorizontalAlignment('center').setFontColor(SUAVE);
+      r.getRange(lin, PC.LISTA, 1, 2).merge().setValue('✅ feita').setFontColor(OK).setFontWeight('bold');
+      r.getRange(lin, PC.NOME, 1, 8).setBackground(i % 2 ? '#f7f9fc' : BRANCO)
+        .setBorder(null, null, true, null, null, null, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+      lin++;
+    });
+  } else {
+    r.getRange(lin, PC.NOME, 1, 8).merge().setValue('Nenhuma leitura registrada neste mês ainda.').setFontColor(SUAVE).setBackground(BRANCO);
+    lin++;
+  }
+  lin++;
+
   // ---- idas por condomínio (filtro)
   secao('Idas por condomínio', 'escolha nas células amarelas  ·  para imprimir: menu Alpha → Gerar relatório em PDF');
   const f0 = lin;
