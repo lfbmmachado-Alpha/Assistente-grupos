@@ -1,6 +1,7 @@
 // Perguntas do Luiz sobre um condomínio: responde com base nas conversas, na base de conhecimento e nos documentos.
 import { pool } from './db.js';
 import { gerarJSON, gerarTexto } from './gemini.js';
+import { dadosOperacionais } from './operacional.js';
 import { fatosDo, docsDo } from './knowledge.js';
 
 const q = (sql, params) => pool.query(sql, params);
@@ -45,7 +46,13 @@ import { normalize } from './groups.js';
 
 const INSTR_CONVERSA = `Você é o assistente interno de Luiz Felipe, da Alpha Condomínios (administradora em Belo Horizonte).
 Você acompanha os grupos de WhatsApp dos condomínios e conversa com o Luiz sobre eles, como um gerente que leu tudo.
-Responda com base SOMENTE no material fornecido: conversas recentes, base de conhecimento, pendências sem resposta e vistorias.
+Responda com base SOMENTE no material fornecido: DADOS DA OPERAÇÃO (vistorias, idas, horas, leituras, atendimento),
+conversas recentes, base de conhecimento e pendências.
+- Perguntas sobre a EQUIPE ("quantas vistorias o Carlos fez?", "quantas horas?", "quantas idas extras?", "quem está mais atrasado?",
+  "como estão as leituras do Nathan?") se respondem com os DADOS DA OPERAÇÃO: dê os números (vistorias, idas extras, total de idas,
+  horas em condomínio, jornada em campo, dias em campo, condomínios visitados, % do quadro, leituras, pedidos no vácuo), diga o período
+  e, se ajudar, liste as idas (dia, condomínio, horário). Se o período não foi dito, use esta semana e mencione a semana passada para comparar.
+  Avise quando parte das horas é estimada (*) ou quando há idas sem horário. Não diga que não tem a informação se ela está nos dados.
 - Português do Brasil, direto, formatado para WhatsApp (*negrito*, listas com •, sem tabelas). Seja objetivo; detalhe quando pedirem.
 - Para perguntas comparativas ("qual está mais delicado?", "onde há mais reclamação?"), compare os condomínios e explique o porquê
   com fatos concretos (o que foi dito, quando, quem), em ordem de gravidade.
@@ -125,7 +132,9 @@ export async function conversar(texto) {
     `AGORA: ${hoje}\n` +
     `ESCOPO: ${escopo.length === 1 ? `condomínio ${escopo[0].condo_name}` : `${escopo.length} condomínios acompanhados`} (últimos ${dias} dias)\n\n` +
     (historico.length ? `HISTÓRICO DA CONVERSA:\n${historico.map((h) => `LUIZ: ${h.p}\nVOCÊ: ${h.r}`).join('\n\n')}\n\n` : '') +
-    `PERGUNTA DO LUIZ: ${texto}\n\nMATERIAL:\n${await panorama(escopo, dias)}`;
+    `PERGUNTA DO LUIZ: ${texto}\n\n` +
+    `DADOS DA OPERAÇÃO:\n${await dadosOperacionais(texto).catch((e) => `(indisponível: ${e.message})`)}\n\n` +
+    `MATERIAL DOS GRUPOS:\n${await panorama(escopo, dias)}`;
 
   const resposta = await gerarTexto(INSTR_CONVERSA, entrada);
   await setSetting('conversa', JSON.stringify([...historico, { p: texto.slice(0, 500), r: resposta.slice(0, 1500) }].slice(-6)));
