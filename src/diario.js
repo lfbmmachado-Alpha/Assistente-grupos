@@ -111,6 +111,13 @@ async function grupoGeral() {
   return g || null;
 }
 
+export async function enviarGeral() {
+  const g = await grupoGeral();
+  if (!g) return null;
+  await sendText(g.jid, await textoGeral(await dadosDia()));
+  return g.name;
+}
+
 export async function enviarDiario(tipo, { so = null } = {}) {
   const d = await dadosDia();
   const grupos = await gruposPessoas(d.pessoas.map((p) => p.nome));

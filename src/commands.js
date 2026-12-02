@@ -263,6 +263,11 @@ export async function handleCommand(msg, suggestionGroup) {
         await reply(`✅ O resumo geral do dia (18:00) vai para o grupo *${g}*.`);
         return true;
       }
+      if (sub === 'enviar' && /geral|equipe|cheru/.test(normalize(args.slice(1).join(' ')))) {
+        const g = await D.enviarGeral();
+        await reply(g ? `📤 Resumo geral do dia enviado em *${g}*.` : 'Não achei o grupo do resumo geral. A IA está no grupo "Falando com a Cheru"? (ou: !diario grupo = Nome do grupo)');
+        return true;
+      }
       if (sub === 'enviar') {
         const n = await D.enviarDiario(tipo, { so: nome || null });
         await reply(`📤 Mensagem da ${tipo === 'tarde' ? 'tarde' : 'manhã'} enviada para ${n} grupo(s).`);
