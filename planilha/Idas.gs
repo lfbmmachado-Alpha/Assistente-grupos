@@ -305,28 +305,41 @@ function escreverPainel(ss, P, quando) {
     lin++;
   };
 
-  // ---- gráficos: os números ficam nas próprias células embaixo de cada gráfico (o gráfico cobre e esconde)
+  // ---- visão geral: barras empilhadas (feitas em verde, faltando em vermelho) desenhadas na própria célula.
+  // Substitui os gráficos flutuantes, que ficavam em branco em algumas contas.
   const lst = ss.getSheetByName(ABA_LISTAS);
-  const dv = [['Colaborador', 'Feitas', 'Pendentes']].concat((V.pessoas || []).map((p) => [p.nome, p.feitas, p.total - p.feitas]));
-  const dl = [['Responsável', 'Feitas', 'A fazer']].concat((L.pessoas || []).map((p) => [p.nome, p.feitas, p.total - p.feitas]));
-  const grafico = (range, titulo, linha, coluna, largura) => r.insertChart(r.newChart()
-    .setChartType(Charts.ChartType.BAR).addRange(range).setNumHeaders(1)
-    .setOption('isStacked', true).setOption('title', titulo)
-    .setOption('titleTextStyle', { color: TEXTO, fontSize: 13, bold: true })
-    .setOption('colors', [OK, '#e57373']).setOption('legend', { position: 'top', textStyle: { color: SUAVE } })
-    .setOption('backgroundColor', BRANCO).setOption('chartArea', { left: 110, top: 50, width: '70%', height: '75%' })
-    .setOption('hAxis', { textStyle: { color: SUAVE }, gridlines: { color: LINHA } })
-    .setOption('vAxis', { textStyle: { color: TEXTO } })
-    .setOption('width', largura).setOption('height', 260)
-    .setPosition(linha, coluna, 0, 0).build());
   secao('Visão geral');
-  const rv = r.getRange(lin, PC.NOME, dv.length, 3).setValues(dv).setFontColor(FUNDO).setFontSize(6);
-  const rl = r.getRange(lin, PC.BARRA + 1, dl.length, 3).setValues(dl).setFontColor(FUNDO).setFontSize(6);
-  SpreadsheetApp.flush();
-  grafico(rv, 'Vistorias da semana por colaborador', lin, PC.NOME, 560);
-  grafico(rl, 'Leituras do mês por responsável', lin, PC.BARRA + 1, 560);
-  for (let i = 0; i < 13; i++) r.setRowHeight(lin + i, 21);
-  lin += 14;
+  const bloco = (titulo, pessoas, colNome, colBarra, nBarra, colValor, rotFalta) => {
+    let l = lin;
+    r.getRange(l, colNome, 1, colValor - colNome + 1).merge().setValue(titulo).setFontWeight('bold').setFontSize(11)
+      .setFontColor(TEXTO).setBackground(BRANCO);
+    r.setRowHeight(l, 30);
+    l++;
+    r.getRange(l, colNome, 1, colValor - colNome + 1).merge()
+      .setRichTextValue(SpreadsheetApp.newRichTextValue().setText('■ feitas   ■ ' + rotFalta)
+        .setTextStyle(0, 1, SpreadsheetApp.newTextStyle().setForegroundColor(OK).build())
+        .setTextStyle(11, 12, SpreadsheetApp.newTextStyle().setForegroundColor('#e57373').build()).build())
+      .setFontSize(8).setFontColor(SUAVE).setBackground(BRANCO);
+    l++;
+    pessoas.forEach((p) => {
+      const f = Math.round(p.feitas), t = Math.max(1, Math.round(p.total));
+      r.getRange(l, colNome).setValue(p.nome).setFontWeight('bold').setBackground(BRANCO);
+      if (nBarra > 1) r.getRange(l, colBarra, 1, nBarra).merge();
+      F(r.getRange(l, colBarra), '=SPARKLINE({' + f + ',' + (t - f) + '}, {"charttype","bar";"max",' + t + ';"color1","' + OK + '";"color2","#e57373"})');
+      r.getRange(l, colBarra, 1, nBarra).setBackground(BRANCO);
+      const x = f / t;
+      r.getRange(l, colValor).setValue(f + ' / ' + t + '  ·  ' + Math.round(x * 100) + '%').setFontWeight('bold')
+        .setFontColor(corDe(x)).setHorizontalAlignment('center').setBackground(BRANCO);
+      r.setRowHeight(l, 30);
+      l++;
+    });
+    r.getRange(lin, colNome, l - lin, colValor - colNome + 1)
+      .setBorder(true, true, true, true, null, null, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+    return l;
+  };
+  const fimV = bloco('Vistorias da semana por colaborador', V.pessoas || [], PC.NOME, PC.FEITAS, 3, PC.BARRA, 'pendentes');
+  const fimL = bloco('Leituras do mês por responsável', L.pessoas || [], PC.EXTRA, PC.LISTA, 1, PC.LISTA2, 'a fazer');
+  lin = Math.max(fimV, fimL) + 1;
 
   // ---- vistorias por colaborador
   secao('Vistorias da semana', V.semana);
