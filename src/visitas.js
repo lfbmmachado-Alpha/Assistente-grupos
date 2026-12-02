@@ -380,6 +380,8 @@ async function processarVisitaAgora(chat, condoKey, msg) {
   // Mensagem de funcionário: sempre analisa (qualquer ida conta: entrega de material, técnico, chamado…).
   // Autor não identificado: só se tiver cara de aviso de visita.
   if (!funcionario && !PREFILTRO.test(msg.text)) return 'nenhum';
+  // autor não identificado só conta se assinar como Alpha (funcionário com número novo); morador nunca abre ida
+  if (!funcionario && !/alpha\s*(administradora|condom)/i.test(msg.text)) return 'nenhum';
   if (funcionario && String(msg.text).trim().length < 4) return 'nenhum';
 
   const conhecido = msg.equipe || !!(await vistoriadorPeloNome(msg.authorName));
@@ -892,10 +894,15 @@ export async function verificarSemana(offset = 0, { aoProgresso } = {}) {
         if (!v?.data || !v?.entrada) continue;
         // trava: precisa de foto/vídeo ou mensagem com sinal de presença naquele dia
         const doDia = msgs.filter((m) => fmt(m.ts, { day: '2-digit', month: '2-digit' }) === String(v.data).slice(0, 5).padStart(5, '0'));
-        const quem1 = normalize(v.quem || '').split(' ')[0];
-        const prova = doDia.some((m) => (m.from_me || /alpha\s+(administradora|condom)/i.test(m.text || '') || (quem1 && normalize(m.author_name || '').includes(quem1))) &&
-          (temPresenca(m.text || '') || /^\[(imagem|vídeo)\]/.test(String(m.text || '').trim())));
-        if (!prova) { console.log(`[verificar] ${it.nome} ${v.data}: sem prova de presença, não registrada`); continue; }
+        // a prova tem de vir de alguém da EQUIPE (mensagem marcada como da equipe, assinatura Alpha ou nome de vistoriador
+        // do quadro): morador mandando foto ou mensagem nunca vira ida
+        const quemEquipe = await vistoriadorPeloNome(v.quem);
+        const quem1 = normalize(quemEquipe || '').split(' ')[0];
+        const daEquipe = (m) => m.from_me || /alpha\s+(administradora|condom)/i.test(m.text || '') || (quem1 && normalize(m.author_name || '').split(' ')[0] === quem1);
+        const provas = doDia.filter((m) => daEquipe(m) && (temPresenca(m.text || '') || /^\[(imagem|vídeo)\]/.test(String(m.text || '').trim())));
+        if (!provas.length) { console.log(`[verificar] ${it.nome} ${v.data}: sem prova de presença da equipe, não registrada`); continue; }
+        // quem foi: o vistoriador do quadro, se a IA indicou um; senão, o autor da mensagem da equipe
+        v.quem = quemEquipe || String(provas[0].author_name || 'Equipe').replace(/[-–|·]?\s*alpha.*$/i, '').trim() || 'Equipe';
         const entrada = dataHoraBR(v.data, v.entrada);
         if (isNaN(entrada) || entrada < inicio || entrada >= fim) continue;
         const saida = v.saida && /\d/.test(v.saida) ? dataHoraBR(v.data, v.saida) : null;
