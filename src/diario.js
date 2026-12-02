@@ -1,0 +1,148 @@
+// Mensagens diárias de VISTORIAS no grupo de cada colaborador (COND. CARLOS, Condominios Kesse…):
+//   08:00 (seg–sex): o que falta vistoriar na semana · 18:00 (seg–sex): o que foi feito no dia.
+// 18:00 também vai um resumo geral da equipe no grupo "Falando com a Cheru" (configurável: !diario grupo = Nome).
+import { pool, getSetting, setSetting } from './db.js';
+import { sendText } from './evolution.js';
+import { normalize } from './groups.js';
+import { universo, semana, hora } from './visitas.js';
+
+const q = (sql, p) => pool.query(sql, p);
+const OFFSET = 3 * 3600 * 1000;
+const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const br = (d) => new Date(new Date(d).getTime() - OFFSET);
+const dm = (d) => { const x = br(d); return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}`; };
+const ds = (d) => DIAS[br(d).getUTCDay()];
+
+// grupo do colaborador: o ligado à mão nas leituras, ou o grupo chamado "COND. <NOME>" / "Condominios <Nome>"
+async function gruposPessoas(nomes) {
+  let manual = {};
+  try { manual = JSON.parse(await getSetting('leituras_grupos', '{}')); } catch {}
+  const chats = (await q(`SELECT jid, name, kind FROM chats WHERE jid LIKE '%@g.us'`)).rows;
+  const m = {};
+  for (const p of nomes) {
+    const k = normalize(p);
+    if (manual[k]) { m[k] = { jid: manual[k].jid, nome: manual[k].nome }; continue; }
+    const g = chats.find((c) => new RegExp(`^cond(ominios?)?\\s+${k}$`).test(normalize(c.name || '')));
+    if (!g) continue;
+    m[k] = { jid: g.jid, nome: g.name };
+    if (g.kind !== 'interno') await q(`UPDATE chats SET kind = 'interno', condo_key = NULL, condo_name = NULL, manual = TRUE WHERE jid = $1`, [g.jid]);
+  }
+  return m;
+}
+
+// situação da semana e do dia, por colaborador (responsável do condomínio no quadro)
+export async function dadosDia() {
+  const { inicio, fim } = semana(0);
+  const { itens, vistoriadores } = await universo();
+  const vis = (await q(`SELECT * FROM visitas WHERE COALESCE(entrada, saida, ultima_atividade) >= $1 AND COALESCE(entrada, saida, ultima_atividade) < $2
+                        ORDER BY COALESCE(entrada, saida, ultima_atividade)`, [inicio, fim])).rows;
+  const hoje = dm(new Date());
+  const ref = (v) => v.entrada || v.saida || v.ultima_atividade;
+  const feitos = new Set(vis.filter((v) => v.tipo === 'ordinaria').map((v) => v.condo_key));
+  const pessoas = vistoriadores.filter((n) => n && !/^sem /i.test(n)).map((nome) => {
+    const meus = itens.filter((i) => i.vistoriador === nome);
+    const chaves = new Set(meus.map((i) => i.condo_key).filter(Boolean));
+    const nomeDe = (k) => meus.find((i) => i.condo_key === k)?.nome || k;
+    const doDia = vis.filter((v) => chaves.has(v.condo_key) && dm(ref(v)) === hoje);
+    const faixa = (v) => {
+      if (v.origem === 'lista' || !v.entrada) return 'horário não informado';
+      const s = v.saida ? `${hora(v.saida)}${v.saida_estimada ? '*' : ''}` : 'em andamento';
+      return `${hora(v.entrada)} às ${s}`;
+    };
+    const quemFoi = (v) => (v.vistoriador && normalize(v.vistoriador) !== normalize(nome) ? ` · ${v.vistoriador}` : '');
+    return {
+      nome,
+      total: meus.length,
+      feitas: meus.filter((i) => i.condo_key && feitos.has(i.condo_key)).length,
+      pendentes: meus.filter((i) => !(i.condo_key && feitos.has(i.condo_key))).map((i) => i.nome),
+      hoje: doDia.filter((v) => v.tipo === 'ordinaria').map((v) => ({ nome: nomeDe(v.condo_key), linha: `• ${nomeDe(v.condo_key)} — ${faixa(v)}${quemFoi(v)}`, est: !!v.saida_estimada })),
+      extras: doDia.filter((v) => v.tipo !== 'ordinaria').map((v) => ({ linha: `• ${nomeDe(v.condo_key)} — ${faixa(v)}${v.motivo ? ` · ${v.motivo}` : ''}${quemFoi(v)}`, est: !!v.saida_estimada })),
+    };
+  });
+  return { inicio, fimSemana: new Date(fim.getTime() - 3 * 86400000), pessoas }; // semana mostrada de segunda a sexta
+}
+
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+
+export function textoManha(p, d) {
+  const faltam = p.total - p.feitas;
+  return `☀️ *Bom dia, ${p.nome}!*\n` +
+    `Vistorias da semana (${dm(d.inicio)} a ${dm(d.fimSemana)}): ✅ *${p.feitas} de ${p.total}* feitas · ${faltam ? `faltam ${faltam}` : 'todas feitas 🎉'}\n\n` +
+    (faltam ? `📅 *Ainda falta vistoriar*\n${p.pendentes.join(' · ')}\n\n` +
+      `_Ao chegar no condomínio, avise no grupo dele (foto ou "cheguei") que a IA registra entrada e saída._\n\n` : '') +
+    `Bom trabalho hoje! 💪`;
+}
+
+export function textoTarde(p) {
+  const agora = new Date();
+  const faltam = p.total - p.feitas;
+  const semana = `📊 *Semana:* ${p.feitas} de ${p.total} (${pct(p.feitas, p.total)}%) · ${faltam ? `faltam ${faltam}` : 'todas feitas 🎉'}`;
+  if (!p.hoje.length && !p.extras.length) {
+    return `🌙 *Resumo do dia — ${p.nome}* · ${ds(agora)} ${dm(agora)}\n\nHoje não registramos nenhuma vistoria sua.\n\n${semana}`;
+  }
+  const est = [...p.hoje, ...p.extras].some((x) => x.est);
+  return `🌙 *Resumo do dia — ${p.nome}* · ${ds(agora)} ${dm(agora)}\n\n` +
+    (p.hoje.length ? `✅ *Vistorias de hoje (${p.hoje.length})*\n${p.hoje.map((x) => x.linha).join('\n')}\n\n` : '') +
+    (p.extras.length ? `➕ *Idas extras de hoje (${p.extras.length})*\n${p.extras.map((x) => x.linha).join('\n')}\n\n` : '') +
+    `${semana}\n\nObrigado pelo dia! 👏` +
+    (est ? `\n_* saída estimada (10 min após a última mensagem)_` : '');
+}
+
+export async function textoGeral(d) {
+  const agora = new Date();
+  const hoje = new Date(Date.UTC(br(agora).getUTCFullYear(), br(agora).getUTCMonth(), br(agora).getUTCDate()) + OFFSET);
+  let leit = 0;
+  try { leit = (await q(`SELECT COUNT(*)::int AS n FROM leituras WHERE criado_em >= $1 AND origem = 'grupo'`, [hoje])).rows[0].n; } catch {}
+  const tot = d.pessoas.reduce((t, p) => t + p.total, 0), feitas = d.pessoas.reduce((t, p) => t + p.feitas, 0);
+  const hojeV = d.pessoas.reduce((t, p) => t + p.hoje.length, 0), hojeE = d.pessoas.reduce((t, p) => t + p.extras.length, 0);
+  return `📋 *Resumo do dia — equipe* · ${ds(agora)} ${dm(agora)}\n` +
+    `✅ Vistorias hoje: *${hojeV}* · ➕ idas extras: ${hojeE} · 📏 leituras registradas: ${leit}\n\n` +
+    d.pessoas.map((p) => `• *${p.nome}* — ${p.hoje.length ? `${p.hoje.length} hoje (${p.hoje.map((x) => x.nome).join(', ')})` : 'nenhuma hoje'}` +
+      `${p.extras.length ? ` + ${p.extras.length} extra(s)` : ''} · semana ${p.feitas}/${p.total} (${pct(p.feitas, p.total)}%)`).join('\n') +
+    `\n\n📊 *Semana:* ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam ${tot - feitas}`;
+}
+
+async function grupoGeral() {
+  const nome = await getSetting('diario_grupo_geral', 'Falando com a Cheru');
+  const chats = (await q(`SELECT jid, name, kind FROM chats WHERE jid LIKE '%@g.us'`)).rows;
+  const alvo = normalize(nome);
+  const g = chats.find((c) => normalize(c.name || '') === alvo) || chats.find((c) => normalize(c.name || '').includes(alvo));
+  if (g && g.kind !== 'interno') await q(`UPDATE chats SET kind = 'interno', condo_key = NULL, condo_name = NULL, manual = TRUE WHERE jid = $1`, [g.jid]);
+  return g || null;
+}
+
+export async function enviarDiario(tipo, { so = null } = {}) {
+  const d = await dadosDia();
+  const grupos = await gruposPessoas(d.pessoas.map((p) => p.nome));
+  let n = 0;
+  for (const p of d.pessoas) {
+    if (so && normalize(so) !== normalize(p.nome)) continue;
+    const g = grupos[normalize(p.nome)];
+    if (!g) continue;
+    await sendText(g.jid, tipo === 'manha' ? textoManha(p, d) : textoTarde(p));
+    n++;
+  }
+  if (tipo === 'tarde' && !so) {
+    const g = await grupoGeral();
+    if (g) { await sendText(g.jid, await textoGeral(d)); n++; }
+  }
+  return n;
+}
+
+export async function rodarDiario() {
+  const x = br(new Date());
+  const dow = x.getUTCDay();
+  if (dow < 1 || dow > 5) return; // segunda a sexta
+  const min = x.getUTCHours() * 60 + x.getUTCMinutes();
+  const dia = x.toISOString().slice(0, 10);
+  const [hm, mm] = (await getSetting('diario_hora_manha', '08:00')).split(':').map(Number);
+  const [ht, mt] = (await getSetting('diario_hora_tarde', '18:00')).split(':').map(Number);
+  if (min >= hm * 60 + mm && min < 12 * 60 && !(await getSetting(`diario_m_${dia}`))) {
+    await setSetting(`diario_m_${dia}`, '1');
+    console.log(`[diário] manhã: ${await enviarDiario('manha')} grupo(s)`);
+  }
+  if (min >= ht * 60 + mt && !(await getSetting(`diario_t_${dia}`))) {
+    await setSetting(`diario_t_${dia}`, '1');
+    console.log(`[diário] fim do dia: ${await enviarDiario('tarde')} grupo(s)`);
+  }
+}

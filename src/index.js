@@ -8,6 +8,7 @@ import { initLeituras, rodarAvisosLeituras } from './leituras.js';
 import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js';
 import { initSugestoes } from './sugestoes.js';
 import { rodarAnaliseSemanal } from './atendimento.js';
+import { rodarDiario } from './diario.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -111,6 +112,8 @@ setTimeout(fichas, 3 * 60 * 1000);
 setInterval(fichas, 30 * 60 * 1000);
 setInterval(() => rodarPendencias().catch((e) => console.error('[pendências]', e.message)), 60 * 1000);
 // análise de atendimento: toda segunda 08:30 no grupo de sugestões
+// vistorias do dia: 08:00 e 18:00 (seg–sex) nos grupos de cada colaborador + resumo geral
+setInterval(() => rodarDiario().catch((e) => console.error('[diário]', e.message)), 60 * 1000);
 setInterval(() => rodarAnaliseSemanal().catch((e) => console.error('[atendimento]', e.message)), 60 * 1000);
 
 app.listen(config.port, () => console.log(`assistente-grupos ouvindo na porta ${config.port}`));

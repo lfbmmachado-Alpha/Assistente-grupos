@@ -63,6 +63,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !leituras — controle das leituras mensais (!leituras ajuda para os comandos)
 !pendencias — fichas de pendências por responsável (!pendencias ajuda)
 !atendimento [dias] — análise de respostas da equipe nos grupos (vácuo, tempo de resposta, por responsável)
+!diario ver manha|tarde [Nome] — mostra as mensagens diárias de vistoria (enviar: !diario enviar tarde Nome)
 !enviar leituras Nathan [próxima semana|semana|hoje] — manda o alerta de leituras no grupo do responsável
 !vistorias reler — relê as mensagens da semana (visita que não apareceu)
 !vistorias diagnostico Nome — mostra por que um condomínio está sem vistoria
@@ -249,6 +250,32 @@ export async function handleCommand(msg, suggestionGroup) {
       return true;
     }
 
+    case 'diario': {
+      // !diario ver manha|tarde [Nome] · !diario enviar manha|tarde [Nome] · !diario grupo = Nome do grupo
+      const D = await import('./diario.js');
+      const sub = normalize(args[0] || '');
+      const tipo = /tarde|noite|fim/.test(normalize(args[1] || '')) ? 'tarde' : 'manha';
+      const nome = args.slice(2).join(' ').trim();
+      if (sub === 'grupo') {
+        const g = texto.split('\n')[0].split('=')[1]?.trim();
+        if (!g) { await reply('Use: !diario grupo = Falando com a Cheru'); return true; }
+        await setSetting('diario_grupo_geral', g);
+        await reply(`✅ O resumo geral do dia (18:00) vai para o grupo *${g}*.`);
+        return true;
+      }
+      if (sub === 'enviar') {
+        const n = await D.enviarDiario(tipo, { so: nome || null });
+        await reply(`📤 Mensagem da ${tipo === 'tarde' ? 'tarde' : 'manhã'} enviada para ${n} grupo(s).`);
+        return true;
+      }
+      // ver (padrão): mostra aqui como ficam as mensagens, sem enviar
+      const d = await D.dadosDia();
+      const ps = d.pessoas.filter((p) => !nome || normalize(p.nome) === normalize(nome));
+      if (!ps.length) { await reply('Use: !diario ver manha Carlos  ·  !diario ver tarde  ·  !diario enviar tarde Carlos'); return true; }
+      for (const p of ps) await reply(tipo === 'tarde' ? D.textoTarde(p) : D.textoManha(p, d));
+      if (tipo === 'tarde' && !nome) await reply(await D.textoGeral(d));
+      return true;
+    }
     case 'atendimento':
     case 'respostas':
     case 'vacuo': {

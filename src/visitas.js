@@ -979,6 +979,8 @@ export async function enviarRelatorioVistoriador(e) {
   for (const m of msgs) await sendText(e.jid, m);
 }
 export async function rodarEnvios() {
+  // substituído pelo resumo diário das 18:00 (diario.js); volta com a configuração envios_antigos = 1
+  if ((await getSetting('envios_antigos', '0')) !== '1') return;
   const agora = new Date(Date.now() - OFFSET);
   const hoje = agora.toISOString().slice(0, 10);
   for (const e of await getEnvios()) {
@@ -1004,7 +1006,7 @@ export async function conferenciaAutomatica() {
   const min = agora.getUTCHours() * 60 + agora.getUTCMinutes();
   const hoje = agora.toISOString().slice(0, 10);
   const tarefas = [];
-  if (min >= 18 * 60 + 40) tarefas.push({ chave: `conf_auto_${hoje}`, offset: 0 }); // antes dos relatórios das 19h
+  if (min >= 17 * 60 + 40) tarefas.push({ chave: `conf_auto_${hoje}`, offset: 0 }); // antes do resumo do dia das 18:00
   if (agora.getUTCDay() === 1 && min >= 6 * 60) tarefas.push({ chave: `conf_auto_passada_${hoje}`, offset: -1 });
   for (const t of tarefas) {
     if (await getSetting(t.chave)) continue;

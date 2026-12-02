@@ -131,6 +131,7 @@ export async function registrarLista(texto, { origem = 'grupo', avisarFalhas = t
   const linhas = lerLinhas(texto);
   let novas = 0;
   const naoAchei = [];
+  const registradas = []; // { chave, data } das leituras novas desta lista (para o parabéns de cada leitura)
   for (const l of linhas) {
     if (!l.data) continue; // sem data: ainda não feita
     if (l.data > hojeBR()) continue; // data futura: digitação errada
@@ -146,6 +147,7 @@ export async function registrarLista(texto, { origem = 'grupo', avisarFalhas = t
     }
     if (ja.length) await q('DELETE FROM leituras WHERE id = ANY($1)', [ja.map((x) => x.id)]);
     await q(`INSERT INTO leituras (chave, data, quem, origem) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, [c.chave, l.data, l.quem || null, origem]);
+    registradas.push({ chave: c.chave, data: l.data });
     novas++;
   }
   if (avisarFalhas && naoAchei.length) {
@@ -158,6 +160,8 @@ export async function registrarLista(texto, { origem = 'grupo', avisarFalhas = t
         `\n\nSe for um condomínio do controle: *!leituras apelido nome da lista = nome do controle*\nSe for novo: *!leituras incluir Nome = Líder*`);
     }
   }
+  // parabéns a cada leitura registrada (só as que chegam pelo grupo, não as importadas à mão)
+  if (registradas.length && origem === 'grupo') await parabensPorLeitura(registradas).catch((e) => console.error('[leituras] parabéns leitura', e.message));
   if (novas) await verificarParabens().catch((e) => console.error('[leituras] parabéns', e.message));
   return { linhas: linhas.length, novas, naoAchei };
 }
@@ -462,4 +466,29 @@ export async function painelLeituras() {
   const total = lista.reduce((t, x) => t + x.total, 0);
   const feitas = lista.reduce((t, x) => t + x.feitas, 0);
   return { mes: `${mes.slice(5, 7)}/${mes.slice(0, 4)}`, total, feitas, pessoas: lista };
+}
+
+// 👏 Leitura registrada: uma mensagem por responsável, com as leituras novas e como está a semana.
+// Se a semana fechou com elas, não manda: vai o 🎉 de semana completa (verificarParabens).
+async function parabensPorLeitura(registradas) {
+  const s = await situacao();
+  const grupos = await gruposLider();
+  const porResp = new Map();
+  for (const r of registradas) {
+    const it = s.itens.find((i) => i.chave === r.chave);
+    if (!it?.responsavel) continue;
+    porResp.set(it.responsavel, [...(porResp.get(it.responsavel) || []), { nome: titulo(it.nome), data: r.data }]);
+  }
+  for (const [resp, lista] of porResp) {
+    const g = grupos[normalize(resp)];
+    if (!g) continue;
+    const meus = s.itens.filter((i) => normalize(i.responsavel || '') === normalize(resp));
+    const feitas = meus.filter((i) => i.estado === 'feita').length;
+    const faltam = meus.filter((i) => i.estado === 'semana' || i.estado === 'atrasada').map((i) => titulo(i.nome));
+    if (!faltam.length && feitas) continue;
+    const total = feitas + faltam.length;
+    await sendText(g.jid, `👏 *${lista.length > 1 ? 'Leituras registradas' : 'Leitura registrada'}, ${resp}!*\n` +
+      lista.map((x) => `✅ ${x.nome} — ${ddmm(x.data)}`).join('\n') +
+      (total ? `\n\n📏 Leituras da semana: *${feitas} de ${total}*${faltam.length ? ` · ${faltam.length === 1 ? 'falta só' : 'faltam'}: ${faltam.join(', ')}` : ''}` : ''));
+  }
 }
