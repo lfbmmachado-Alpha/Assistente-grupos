@@ -107,8 +107,9 @@ export async function tratarResposta(msg) {
   const itens = linhas.map((l) => l.match(/^(\d+)[\s.)\-:]+(.+)$/)).filter(Boolean);
   // Só um grupo pendente: aceita a resposta sem número ("sim", "não", "torino síndico")
   const ids = Object.keys(perg);
-  if (!itens.length && ids.length === 1 && linhas.length === 1 && linhas[0].length <= 40 && !linhas[0].includes('?') &&
-      /^(sim|s|ok|certo|nao|não|n)\b|\b(s[ií]ndico|moradores?|conselho)\b/i.test(linhas[0])) {
+  // (só respostas curtas e diretas: "sim", "não", "torino síndico"; frases normais seguem para a conversa)
+  if (!itens.length && ids.length === 1 && linhas.length === 1 && linhas[0].split(/\s+/).length <= 4 && !linhas[0].includes('?') &&
+      /^(sim|s|ok|certo|nao|não|n)$|^[\p{L}\d .'-]{2,40}\s(s[ií]ndico|moradores?|conselho)$/iu.test(linhas[0])) {
     await responderUma(ids[0], linhas[0]);
     return true;
   }

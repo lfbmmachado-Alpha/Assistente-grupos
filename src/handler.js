@@ -60,11 +60,13 @@ async function processar(d) {
   if (msg.chatJid === suggestionGroup) {
     if (!msg.equipe) {
       // quem está no grupo de sugestões é da equipe Alpha: passa a ser reconhecido (e respondido)
+      // (o grupo é só da equipe: toda mensagem dele é respondida, mesmo sem conseguir ler o número)
       const ids = [digitos(msg.authorJid), digitos(msg.authorAlt)].filter(Boolean);
-      if (!ids.length) return;
-      let auto = [];
-      try { auto = JSON.parse(await getSetting('equipe_auto', '[]')); } catch {}
-      await setSetting('equipe_auto', JSON.stringify([...new Set([...auto, ...ids])]));
+      if (ids.length) {
+        let auto = [];
+        try { auto = JSON.parse(await getSetting('equipe_auto', '[]')); } catch {}
+        await setSetting('equipe_auto', JSON.stringify([...new Set([...auto, ...ids])]));
+      }
       msg.equipe = true;
       console.log(`[equipe] ${msg.authorName || ids[0]} reconhecido pelo grupo de sugestões`);
       if (msg.text.startsWith('!') && (await handleCommand(msg, suggestionGroup))) return;
@@ -90,7 +92,10 @@ async function processar(d) {
       if (await tratarResposta(msg)) return;
       if (await respostaVinculos(msg.text)) return;
       // Conversa livre: qualquer mensagem sua (sem "!") vira pergunta para a IA
-      if (msg.text.trim().length < 3 || /^\[(áudio|imagem|vídeo|documento)/.test(msg.text)) return;
+      if (msg.text.trim().length < 3 || /^\[(imagem|vídeo|documento)/.test(msg.text)) {
+        console.log(`[conversa] ignorada (curta ou mídia sem texto): ${msg.text.slice(0, 40)}`);
+        return;
+      }
       console.log(`[conversa] pergunta: ${msg.text.slice(0, 80)}`);
       await sendToSuggestionGroup('🔎 Analisando…');
       const r = await conversar(msg.text);
