@@ -101,17 +101,24 @@ export async function textoGeral(d) {
     [hoje, amanha])).rows;
   const faixa = (v) => (v.origem === 'lista' || !v.entrada ? 'horário não informado'
     : `${hora(v.entrada)} às ${v.saida ? `${hora(v.saida)}${v.saida_estimada ? '*' : ''}` : 'em andamento'}`);
-  const linha = (v) => `• *${nomeDe(v)}* — ${v.vistoriador || 'Equipe'} · ${faixa(v)}` +
-    (v.tipo !== 'ordinaria' && v.motivo ? ` · ${v.motivo}` : '');
-  const ordem = (a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR');
-  const vist = vis.filter((v) => v.tipo === 'ordinaria').sort(ordem);
-  const extras = vis.filter((v) => v.tipo !== 'ordinaria').sort(ordem);
+  const quem = (v) => (v.vistoriador || 'Equipe').split(' ')[0];
+  const t0 = (v) => new Date(v.entrada || v.saida || v.ultima_atividade).getTime();
+  const vist = vis.filter((v) => v.tipo === 'ordinaria');
+  const extras = vis.filter((v) => v.tipo !== 'ordinaria');
+  // por quem REALIZOU: cada pessoa com a lista de condomínios do dia, na ordem em que foi
+  const pessoas = [...new Set(vis.map(quem))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const blocos = pessoas.map((p) => {
+    const v = vist.filter((x) => quem(x) === p).sort((a, b) => t0(a) - t0(b));
+    const e = extras.filter((x) => quem(x) === p).sort((a, b) => t0(a) - t0(b));
+    return `👷 *${p}* — ${v.length} vistoria(s)${e.length ? ` + ${e.length} ida(s) extra(s)` : ''}\n` +
+      v.map((x) => `• ${nomeDe(x)} — ${faixa(x)}`).join('\n') + (v.length && e.length ? '\n' : '') +
+      e.map((x) => `➕ ${nomeDe(x)} — ${faixa(x)}${x.motivo ? ` · ${x.motivo}` : ''}`).join('\n');
+  });
   const tot = d.pessoas.reduce((t, p) => t + p.total, 0), feitas = d.pessoas.reduce((t, p) => t + p.feitas, 0);
   const est = vis.some((v) => v.saida_estimada);
   return `📋 *Resumo do dia — equipe* · ${ds(agora)} ${dm(agora)}\n` +
     `✅ Vistorias hoje: *${vist.length}* · ➕ idas extras: ${extras.length} · 📏 leituras registradas: ${leit}\n\n` +
-    (vist.length ? `✅ *Vistorias realizadas hoje (${vist.length})*\n${vist.map(linha).join('\n')}\n\n` : 'Nenhuma vistoria registrada hoje.\n\n') +
-    (extras.length ? `➕ *Idas extras (${extras.length})*\n${extras.map(linha).join('\n')}\n\n` : '') +
+    (blocos.length ? `${blocos.join('\n\n')}\n\n` : 'Nenhuma ida registrada hoje.\n\n') +
     `📊 *Semana:* ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam ${tot - feitas}` +
     (est ? `\n_* saída estimada (10 min após a última mensagem)_` : '');
 }
