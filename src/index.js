@@ -6,6 +6,7 @@ import { initKnowledge, aprender } from './knowledge.js';
 import { initVisitas, alertaSemanal, rodarEnvios, conferenciaAutomatica } from './visitas.js';
 import { initLeituras, rodarAvisosLeituras } from './leituras.js';
 import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js';
+import { initSugestoes } from './sugestoes.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -72,6 +73,7 @@ await initKnowledge();
 await initVisitas();
 await initLeituras();
 await initDemandas();
+await initSugestoes();
 await initEstudo();
 
 // LGPD: apaga mensagens mais antigas que RETENTION_DAYS, uma vez por dia

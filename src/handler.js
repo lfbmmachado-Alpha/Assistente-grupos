@@ -1,10 +1,10 @@
 import { config } from './config.js';
 import {
-  getSetting, getChat, upsertChat, saveMessage, linkContact, contactCondo,
+  getSetting, setSetting, getChat, upsertChat, saveMessage, linkContact, contactCondo,
   recentMessages, messagesSince, chatsOfCondo, markPending, resolveById, resolveChat, listCondos,
 } from './db.js';
 import { sentIds, fetchGroupName, getMediaBase64 } from './evolution.js';
-import { getMode, getList, sendToSuggestionGroup, truncate, isEquipe, formatarSugestao } from './util.js';
+import { getMode, getList, sendToSuggestionGroup, truncate, isEquipe, formatarSugestao, digitos } from './util.js';
 import { classifyGroup, unificar } from './groups.js';
 import { parseMessage } from './parse.js';
 import { analisar, transcrever } from './gemini.js';
@@ -14,6 +14,7 @@ import { processarVisita, vistoriadorPeloNome, AVISO_VISITA } from './visitas.js
 import { situacaoEstudo } from './estudo.js';
 import { tratarResposta, perguntarNaoIdentificados, respostaVinculos } from './identificar.js';
 import { conversar } from './consulta.js';
+import { talvezRefinar, registrarSugestao, registrarEnviado } from './sugestoes.js';
 import { aprenderEquipePelaAssinatura, revisarEmBreve } from './pendencias.js';
 import { registrarLista } from './leituras.js';
 
@@ -57,7 +58,17 @@ async function processar(d) {
   }
   // O grupo de sugestões nunca é analisado; ali só tratamos as respostas às perguntas de identificação
   if (msg.chatJid === suggestionGroup) {
-    if (!msg.equipe) return;
+    if (!msg.equipe) {
+      // quem está no grupo de sugestões é da equipe Alpha: passa a ser reconhecido (e respondido)
+      const ids = [digitos(msg.authorJid), digitos(msg.authorAlt)].filter(Boolean);
+      if (!ids.length) return;
+      let auto = [];
+      try { auto = JSON.parse(await getSetting('equipe_auto', '[]')); } catch {}
+      await setSetting('equipe_auto', JSON.stringify([...new Set([...auto, ...ids])]));
+      msg.equipe = true;
+      console.log(`[equipe] ${msg.authorName || ids[0]} reconhecido pelo grupo de sugestões`);
+      if (msg.text.startsWith('!') && (await handleCommand(msg, suggestionGroup))) return;
+    }
     if (msg.fromMe) {
       // Mensagem do próprio número da IA: pode ser você digitando no aparelho dela, ou uma resposta do sistema.
       // As do sistema começam com emoji; espera um pouco para o id de envio ser registrado e confere de novo.
@@ -74,6 +85,8 @@ async function processar(d) {
         msg.text = t;
         await sendToSuggestionGroup(`🎤 _Entendi:_ ${t}`);
       }
+      // resposta (citação) a uma sugestão: reescreve conforme o pedido e aprende se for preferência geral
+      if ((msg.quotedId || msg.quotedText) && (await talvezRefinar(msg))) return;
       if (await tratarResposta(msg)) return;
       if (await respostaVinculos(msg.text)) return;
       // Conversa livre: qualquer mensagem sua (sem "!") vira pergunta para a IA
@@ -158,6 +171,7 @@ async function processar(d) {
   if (msg.equipe) {
     // A resposta da equipe vira exemplo de estilo (antes de fechar a pendência)
     await registrarExemplo({ ...chat, condo_key: condoKey }, msg, { emEstudo: estudo.estudando }).catch((e) => console.error('[aprendizado]', e.message));
+    await registrarEnviado(msg.chatJid, msg.text).catch(() => {});
     // A equipe respondeu: fecha a pendência citada, ou todas da conversa privada
     if (msg.quotedId) await resolveById(msg.quotedId);
     if (chat.kind === 'privado') await resolveChat(msg.chatJid);
@@ -279,5 +293,9 @@ async function notificar(chat, novas, a) {
     (a.sugestao ? '\n\n💬 Sugestão na próxima mensagem 👇' : '');
 
   await sendToSuggestionGroup(cabecalho);
-  if (a.sugestao) await sendToSuggestionGroup(await formatarSugestao(a.sugestao, chat.condo_key)); // separada para copiar fácil
+  if (a.sugestao) {
+    const enviado = await sendToSuggestionGroup(await formatarSugestao(a.sugestao, chat.condo_key)); // separada para copiar fácil
+    await registrarSugestao(enviado?.key?.id, { chat, texto: a.sugestao,
+      contexto: `${autor}: ${truncate(textos, 1500)}\nResumo: ${a.resumo || ''}${a.nota_interna ? `\nNota: ${a.nota_interna}` : ''}` }).catch(() => {});
+  }
 }
