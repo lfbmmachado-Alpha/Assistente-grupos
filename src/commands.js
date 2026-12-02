@@ -62,6 +62,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !custos [ontem] — consumo do Gemini por tarefa (tokens e estimativa em US$)
 !leituras — controle das leituras mensais (!leituras ajuda para os comandos)
 !pendencias — fichas de pendências por responsável (!pendencias ajuda)
+!atendimento [dias] — análise de respostas da equipe nos grupos (vácuo, tempo de resposta, por responsável)
 !enviar leituras Nathan [próxima semana|semana|hoje] — manda o alerta de leituras no grupo do responsável
 !vistorias reler — relê as mensagens da semana (visita que não apareceu)
 !vistorias diagnostico Nome — mostra por que um condomínio está sem vistoria
@@ -248,6 +249,15 @@ export async function handleCommand(msg, suggestionGroup) {
       return true;
     }
 
+    case 'atendimento':
+    case 'respostas':
+    case 'vacuo': {
+      // !atendimento [dias] — quanto e quão rápido a equipe responde nos grupos
+      const dias = Math.max(1, Math.min(90, Number(args[0]) || 30));
+      const { relatorioAtendimento } = await import('./atendimento.js');
+      for (const m of await relatorioAtendimento(dias)) await reply(m);
+      return true;
+    }
     case 'pendencia':
     case 'pendencias': {
       const D = await import('./demandas.js');

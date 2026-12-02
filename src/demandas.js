@@ -25,6 +25,10 @@ export async function initDemandas() {
     atualizado_em TIMESTAMPTZ DEFAULT now(), concluida_em TIMESTAMPTZ, conclusao TEXT,
     historico JSONB DEFAULT '[]'::jsonb, msg_ids TEXT[])`);
   await q(`CREATE INDEX IF NOT EXISTS idx_dem_condo ON demandas (condo_key, status)`);
+  // análise de atendimento: quando e quem respondeu primeiro, e quantas vezes o morador cobrou
+  await q(`ALTER TABLE demandas ADD COLUMN IF NOT EXISTS primeira_resposta_em TIMESTAMPTZ`);
+  await q(`ALTER TABLE demandas ADD COLUMN IF NOT EXISTS respondido_por TEXT`);
+  await q(`ALTER TABLE demandas ADD COLUMN IF NOT EXISTS cobrancas INT DEFAULT 0`);
 }
 
 // ---------- datas ----------
@@ -67,8 +71,12 @@ async function lideranca() {
   try { return { ...LIDERANCA_PADRAO, ...JSON.parse(await getSetting('pendencias_lideranca', '{}')) }; } catch { return LIDERANCA_PADRAO; }
 }
 // condomínios (com grupo) dos responsáveis do piloto: [{condo_key, nome, responsavel, chats:[jid]}]
+// Quem a IA ANALISA (fichas e análise de atendimento): todos, por padrão. Quem RECEBE cobrança no grupo COND.: o piloto.
+export async function escopoAnalise() {
+  try { return JSON.parse(await getSetting('pendencias_analise', '["todos"]')); } catch { return ['todos']; }
+}
 async function condominiosNoEscopo() {
-  const pil = (await piloto()).map(normalize);
+  const pil = (await escopoAnalise()).map(normalize);
   const todos = pil.includes('todos');
   const { itens } = await universo();
   const alvo = itens.filter((i) => i.condo_key && (todos || pil.includes(normalize(i.vistoriador))));
@@ -77,6 +85,12 @@ async function condominiosNoEscopo() {
                           AND COALESCE(ativo, TRUE)`, [alvo.map((i) => i.condo_key)])).rows;
   return alvo.map((i) => ({ condo_key: i.condo_key, nome: i.nome, responsavel: i.vistoriador, chats: chats.filter((c) => c.condo_key === i.condo_key).map((c) => c.jid) }))
     .filter((c) => c.chats.length);
+}
+
+// "Nathan Alpha", "Samuel - Alpha Administradora" → "Nathan", "Samuel"
+export function nomeEquipe(n) {
+  const t = String(n || '').replace(/[-–|·]?\s*alpha.*$/i, '').replace(/\s+(adm|administradora|condom[ií]nios?)$/i, '').trim();
+  return t ? t.split(/\s+/)[0].replace(/^\w/, (x) => x.toUpperCase()) : 'Equipe';
 }
 
 // ---------- IA: ler as mensagens novas e atualizar as fichas ----------
@@ -103,10 +117,11 @@ Recebe: as fichas de pendência ABERTAS deste condomínio e as MENSAGENS NOVAS (
    - "descartada": perdeu o sentido (morador desistiu, foi engano, não é com a administradora).
    - "cobrada": o morador voltou a cobrar sem ter tido retorno (isso deixa a ficha mais urgente).
    "vou verificar e retorno" NÃO conclui: é "encaminhada".
+   Em toda atualização causada por mensagem, informe msg_id = id da mensagem que causou a mudança (a da Alpha, quando foi ela).
 Datas relativas: use a data/hora da própria mensagem como referência. Hoje é informado na entrada.
 Responda SOMENTE JSON:
 {"novas":[{"titulo":"","detalhe":"","categoria":"","urgencia":"","autor":"","msg_ids":[]}],
- "atualizacoes":[{"id":0,"status":"","promessa":"","prazo_prometido":"","agendado_para":"","conclusao":"","nota":""}]}`;
+ "atualizacoes":[{"id":0,"status":"","msg_id":"","promessa":"","prazo_prometido":"","agendado_para":"","conclusao":"","nota":""}]}`;
 
 async function analisarCondo(c, { desde = null } = {}) {
   const chave = `dem_cursor_${c.condo_key}`;
@@ -131,17 +146,27 @@ async function analisarCondo(c, { desde = null } = {}) {
     // evita duplicar: mesmo título aberto no condomínio
     const dup = abertas.find((d) => normalize(d.titulo) === normalize(n.titulo));
     if (dup) continue;
-    await q(`INSERT INTO demandas (condo_key, condo_nome, chat_jid, titulo, detalhe, categoria, urgencia, autor, aberta_em, prazo, responsavel, msg_ids, historico)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+    const daEquipe = ms[0]?.from_me;
+    await q(`INSERT INTO demandas (condo_key, condo_nome, chat_jid, titulo, detalhe, categoria, urgencia, autor, aberta_em, prazo, responsavel, msg_ids, historico,
+               primeira_resposta_em, respondido_por)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [c.condo_key, c.nome, ms[0] ? c.chats[0] : c.chats[0], String(n.titulo).slice(0, 120), n.detalhe || null, n.categoria || 'outro', urg,
         n.autor || ms[0]?.author_name || null, aberta, prazoPadrao(urg, aberta), c.responsavel, ms.map((m) => m.id),
-        JSON.stringify([{ em: new Date(aberta).toISOString(), ev: 'aberta', txt: n.detalhe || n.titulo }])]);
+        JSON.stringify([{ em: new Date(aberta).toISOString(), ev: 'aberta', txt: n.detalhe || n.titulo }]),
+        daEquipe ? aberta : null, daEquipe ? nomeEquipe(ms[0].author_name) : null]);
     novas++;
   }
   for (const a of r.atualizacoes || []) {
     const d = abertas.find((x) => x.id === Number(a.id));
     if (!d || !a.status) continue;
     const hist = [...(d.historico || []), { em: new Date().toISOString(), ev: a.status, txt: a.conclusao || a.promessa || a.nota || '' }];
+    // primeira resposta da Alpha: a mensagem indicada pela IA (se for da equipe) ou a 1ª da equipe depois da abertura
+    if (!d.primeira_resposta_em && a.status !== 'cobrada') {
+      let m = porId.get(a.msg_id);
+      if (!m || !m.from_me) m = msgs.find((x) => x.from_me && new Date(x.ts) >= new Date(d.aberta_em));
+      if (m) await q(`UPDATE demandas SET primeira_resposta_em = $2, respondido_por = $3 WHERE id = $1 AND primeira_resposta_em IS NULL`,
+        [d.id, m.ts, nomeEquipe(m.author_name)]);
+    }
     if (a.status === 'concluida' || a.status === 'descartada') {
       await q(`UPDATE demandas SET status = $2, concluida_em = now(), conclusao = $3, historico = $4, atualizado_em = now() WHERE id = $1`,
         [d.id, a.status, a.conclusao || a.nota || null, JSON.stringify(hist)]);
@@ -156,7 +181,7 @@ async function analisarCondo(c, { desde = null } = {}) {
     } else if (a.status === 'cobrada') {
       // morador cobrou de novo: sobe a urgência um degrau e marca no histórico
       const prox = { baixa: 'normal', normal: 'alta', alta: 'urgente', urgente: 'urgente' }[d.urgencia] || 'alta';
-      await q(`UPDATE demandas SET urgencia = $2, historico = $3, atualizado_em = now() WHERE id = $1`, [d.id, prox, JSON.stringify(hist)]);
+      await q(`UPDATE demandas SET urgencia = $2, historico = $3, cobrancas = COALESCE(cobrancas, 0) + 1, atualizado_em = now() WHERE id = $1`, [d.id, prox, JSON.stringify(hist)]);
     } else continue;
     atualizadas++;
   }
@@ -184,7 +209,7 @@ function atrasada(d, agora = new Date()) {
 }
 export async function listar({ responsavel = null } = {}) {
   const rows = (await q(`SELECT * FROM demandas WHERE status = ANY($1) ORDER BY aberta_em`, [ABERTOS])).rows;
-  const pil = (await piloto()).map(normalize);
+  const pil = (await escopoAnalise()).map(normalize);
   return rows.filter((d) => (pil.includes('todos') || pil.includes(normalize(d.responsavel || ''))) &&
     (!responsavel || normalize(d.responsavel || '') === normalize(responsavel)))
     .map((d) => ({ ...d, atrasada: atrasada(d) }));
@@ -261,7 +286,9 @@ export async function enviarRelatorios({ so = null } = {}) {
   const grupos = await gruposConfigurados(); // { jid, nome, lider } (COND. NATHAN → Nathan)
   const grupoDe = (p) => grupos.find((g) => normalize(g.lider) === normalize(p));
   const fichas = await listar();
-  const pessoas = [...new Set([...(await piloto()).filter((p) => normalize(p) !== 'todos'), ...fichas.map((d) => d.responsavel).filter(Boolean)])];
+  const pil = (await piloto()).map(normalize);
+  const pessoas = [...new Set([...(await piloto()).filter((p) => normalize(p) !== 'todos'), ...fichas.map((d) => d.responsavel).filter(Boolean)])]
+    .filter((p) => pil.includes('todos') || pil.includes(normalize(p))); // cobrança no grupo COND. só para quem está no piloto
   const lid = await lideranca();
   const atrasadasDoLider = new Map();
   let n = 0;
@@ -307,9 +334,7 @@ export async function definirLider(pessoa, lider) {
 
 // ---------- planilha Google: aba Pendências ----------
 export async function planilhaPendencias() {
-  const pil = (await piloto()).map(normalize);
-  const rows = (await q(`SELECT * FROM demandas WHERE status = ANY($1) OR concluida_em > now() - interval '90 days' ORDER BY aberta_em DESC`, [ABERTOS])).rows
-    .filter((d) => pil.includes('todos') || pil.includes(normalize(d.responsavel || '')));
+  const rows = (await q(`SELECT * FROM demandas WHERE status = ANY($1) OR concluida_em > now() - interval '90 days' ORDER BY aberta_em DESC`, [ABERTOS])).rows;
   const ST = { aberta: 'Aberta', encaminhada: 'Encaminhada', agendada: 'Agendada', concluida: 'Concluída', descartada: 'Descartada' };
   return rows.map((d) => {
     const fim = d.concluida_em ? new Date(d.concluida_em) : new Date();

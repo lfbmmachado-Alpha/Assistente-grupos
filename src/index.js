@@ -7,6 +7,7 @@ import { initVisitas, alertaSemanal, rodarEnvios, conferenciaAutomatica } from '
 import { initLeituras, rodarAvisosLeituras } from './leituras.js';
 import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js';
 import { initSugestoes } from './sugestoes.js';
+import { rodarAnaliseSemanal } from './atendimento.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -55,7 +56,9 @@ app.get('/api/idas/:token', async (req, res) => {
     };
     const { planilhaPendencias } = await import('./demandas.js');
     const pendencias = await planilhaPendencias().catch((e) => { console.error('[planilha] pendências', e.message); return null; });
-    res.json({ atualizado: new Date().toISOString(), idas: await planilhaIdas(), leituras: await planilhaLeituras().catch(() => null), painel, pendencias });
+    const { planilhaAtendimento } = await import('./atendimento.js');
+    const atendimento = await planilhaAtendimento(30).catch((e) => { console.error('[planilha] atendimento', e.message); return null; });
+    res.json({ atualizado: new Date().toISOString(), idas: await planilhaIdas(), leituras: await planilhaLeituras().catch(() => null), painel, pendencias, atendimento });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
 
@@ -107,5 +110,7 @@ const fichas = () => analisarPendencias().catch((e) => console.error('[pendênci
 setTimeout(fichas, 3 * 60 * 1000);
 setInterval(fichas, 30 * 60 * 1000);
 setInterval(() => rodarPendencias().catch((e) => console.error('[pendências]', e.message)), 60 * 1000);
+// análise de atendimento: toda segunda 08:30 no grupo de sugestões
+setInterval(() => rodarAnaliseSemanal().catch((e) => console.error('[atendimento]', e.message)), 60 * 1000);
 
 app.listen(config.port, () => console.log(`assistente-grupos ouvindo na porta ${config.port}`));

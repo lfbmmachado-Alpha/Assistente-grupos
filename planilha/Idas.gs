@@ -42,7 +42,8 @@ const ABA = 'Idas';
 const ABA_RESUMO = 'Resumo';
 const ABA_LISTAS = '_Listas';
 const ABA_SEMANA = 'Vistorias da semana';
-const ABA_PEND = 'Pendências'; // lista de condomínios para os menus de escolha (aba oculta)
+const ABA_PEND = 'Pendências';
+const ABA_ATEND = 'Atendimento'; // lista de condomínios para os menus de escolha (aba oculta)
 const ABA_ASSEMBLEIA = 'Assembleia';
 const ABA_LEITURAS = 'Leituras';
 const CAB = ['ID', 'Data', 'Dia', 'Semana (início)', 'Mês', 'Condomínio', 'Responsável (quadro)', 'Quem foi',
@@ -134,6 +135,7 @@ function atualizarIdas() {
 
   if (dados.leituras) escreverLeituras(ss, dados.leituras);
   if (dados.pendencias) { try { escreverPendencias(ss, dados.pendencias); } catch (e) { console.error('pendências: ' + e.message); } }
+  if (dados.atendimento) { try { escreverAtendimento(ss, dados.atendimento); } catch (e) { console.error('atendimento: ' + e.message); } }
   escreverListas(ss, linhas.map((l) => l[5]));
   const filtroPainel = escreverPainel(ss, dados.painel || {}, quando);
   if (!ss.getSheetByName(ABA_ASSEMBLEIA)) criarAssembleia(ss);
@@ -635,6 +637,7 @@ function protegerAbas(ss, filtroPainel) {
   liberar[ABA_ASSEMBLEIA] = (s) => [s.getRange('B4:E6')];
   liberar[ABA_LISTAS] = () => [];
   liberar[ABA_PEND] = () => [];
+  liberar[ABA_ATEND] = () => [];
   liberar[ABA_SEMANA] = (s) => [s.getRange(SEM_LINHA_ESCOLHA, 3, 1, 2), s.getRange(SEM_LINHA_ESCOLHA, 7, 1, 2)]; // células mescladas inteiras
   Object.keys(liberar).forEach((nome) => {
     const sh = ss.getSheetByName(nome);
@@ -1086,4 +1089,91 @@ function escreverPendencias(ss, P) {
     regra(sit, 'Agendada', '#ede7f6', '#5e35b1'), regra(sit, 'Concluída', '#e6f4ea', OK), regra(sit, 'Descartada', CINZA, SUAVE),
     regra(urg, 'Urgente', '#fdecea', RUIM), regra(urg, 'Alta', '#fff1e6', '#c25e00'), regra(urg, 'Normal', '#fffbe6', '#7f6000'), regra(urg, 'Baixa', CINZA, SUAVE),
   ]);
+}
+
+// ---------------------------------------------------------------- aba Atendimento
+// Quanto e quão rápido a equipe responde o que chega nos grupos (últimos 30 dias). Tempo em horas úteis (seg–sex, 8h–18h).
+function escreverAtendimento(ss, A) {
+  let r = ss.getSheetByName(ABA_ATEND);
+  if (!r) r = ss.insertSheet(ABA_ATEND, 2);
+  const nc = 11;
+  r.getRange(1, 1, r.getMaxRows(), r.getMaxColumns()).breakApart();
+  r.clear();
+  r.clearConditionalFormatRules();
+  if (r.getMaxColumns() < nc) r.insertColumnsAfter(r.getMaxColumns(), nc - r.getMaxColumns());
+  r.setHiddenGridlines(true);
+  [170, 90, 100, 80, 120, 90, 95, 90, 90, 95, 110].forEach((w, i) => r.setColumnWidth(i + 1, w));
+  r.getRange(1, 1, r.getMaxRows(), nc).setFontFamily('Roboto').setFontSize(10).setVerticalAlignment('middle').setFontColor(TEXTO).setNumberFormat('@');
+  const pct = (x) => Math.round((x || 0) * 100) + '%';
+  const h = (x) => (x == null ? '—' : String(x).replace('.', ',') + ' h');
+  const corPct = (x) => (x >= 0.8 ? OK : x >= 0.5 ? ALERTA : RUIM);
+
+  r.getRange(1, 1, 1, nc).merge().setValue('Atendimento nos grupos').setFontFamily('Montserrat').setFontSize(18).setFontWeight('bold').setFontColor(BRANCO).setBackground(AZUL);
+  r.getRange(2, 1, 1, nc).merge().setValue('Últimos ' + A.dias + ' dias · pedidos de moradores e síndicos que precisam de retorno da Alpha · tempo em horas úteis (seg–sex, 8h–18h)')
+    .setFontSize(9).setFontColor('#c9d3e6').setBackground(AZUL);
+  r.setRowHeight(1, 40); r.setRowHeight(2, 22);
+
+  const cart = [
+    ['PEDIDOS', String(A.total), AZUL, [1, 1]],
+    ['RESPONDIDOS', pct(A.pctRespondidas), corPct(A.pctRespondidas), [2, 3]],
+    ['EM ATÉ 4H ÚTEIS', pct(A.em4h), corPct(A.em4h), [4, 5]],
+    ['1ª RESPOSTA (MÉDIA)', h(A.tempoMedio), A.tempoMedio == null ? AZUL : A.tempoMedio <= 4 ? OK : A.tempoMedio <= 8 ? ALERTA : RUIM, [6, 7]],
+    ['NO VÁCUO AGORA', String(A.semResposta), A.semResposta ? RUIM : OK, [8, 9]],
+    ['COBRANÇAS DE MORADORES', String(A.cobrancas), A.cobrancas ? ALERTA : OK, [10, 11]],
+  ];
+  cart.forEach((c) => {
+    const a = c[3][0], n = c[3][1] - a + 1;
+    r.getRange(4, a, 1, n).merge().setValue(c[0]).setFontSize(8).setFontWeight('bold').setFontColor(SUAVE);
+    r.getRange(5, a, 1, n).merge().setValue(c[1]).setFontSize(20).setFontWeight('bold').setFontColor(c[2]).setFontFamily('Montserrat');
+    r.getRange(4, a, 2, n).setHorizontalAlignment('center').setBackground('#f3f6fb').setBorder(true, true, true, true, null, null, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+    r.getRange(4, a, 2, 1).setBorder(null, true, null, null, null, null, c[2], SpreadsheetApp.BorderStyle.SOLID_THICK);
+  });
+  r.setRowHeight(5, 38);
+
+  let lin = 7;
+  const titulo = (t, sub) => {
+    r.getRange(lin, 1, 1, nc).merge().setRichTextValue(SpreadsheetApp.newRichTextValue().setText(t + (sub ? '   ' + sub : ''))
+      .setTextStyle(0, t.length, SpreadsheetApp.newTextStyle().setBold(true).setFontSize(13).setForegroundColor(TEXTO).setFontFamily('Montserrat').build()).build())
+      .setFontSize(9).setFontColor(SUAVE);
+    r.setRowHeight(lin, 32); lin++;
+  };
+  const tabela = (cab, linhas, alinhEsq) => {
+    r.getRange(lin, 1, 1, cab.length).setValues([cab]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL).setHorizontalAlignment('center').setWrap(true);
+    r.setRowHeight(lin, 30); lin++;
+    if (!linhas.length) { r.getRange(lin, 1, 1, nc).merge().setValue('—').setFontColor(SUAVE); lin += 2; return lin; }
+    const ini = lin;
+    r.getRange(lin, 1, linhas.length, cab.length).setValues(linhas.map((l) => l.map(String))).setHorizontalAlignment('center');
+    (alinhEsq || [1]).forEach((c) => r.getRange(lin, c, linhas.length, 1).setHorizontalAlignment('left'));
+    r.getRange(lin, 1, linhas.length, 1).setFontWeight('bold');
+    for (let i = 0; i < linhas.length; i++) r.getRange(lin + i, 1, 1, cab.length).setBackground(i % 2 ? '#f7f9fc' : BRANCO);
+    lin += linhas.length + 1;
+    return ini;
+  };
+
+  titulo('Por responsável', 'responsável = vistoriador do condomínio no quadro');
+  const ri = tabela(['Responsável', 'Pedidos', 'Respondidos', '%', '1ª resposta (média)', 'Em até 4h', 'No vácuo', 'Atrasadas', 'Cobranças', 'Concluídas', 'Solução (média)'],
+    A.porResp.map((p) => [p.nome, p.recebidas, p.respondidas, pct(p.pctRespondidas), h(p.tempoMedio), pct(p.em4h), p.semResposta, p.atrasadas, p.cobrancas, p.concluidas,
+      p.solucaoMedia == null ? '—' : String(p.solucaoMedia).replace('.', ',') + ' dias']));
+  A.porResp.forEach((p, i) => {
+    r.getRange(ri + i, 4).setFontColor(corPct(p.pctRespondidas)).setFontWeight('bold');
+    if (p.semResposta) r.getRange(ri + i, 7).setFontColor(RUIM).setFontWeight('bold');
+  });
+
+  titulo('No vácuo agora', 'pedidos sem nenhuma resposta da Alpha no grupo, do mais antigo para o mais novo');
+  const vi = tabela(['Condomínio', '#', 'Responsável', 'Urgência', 'Pedido', '', '', 'Quem pediu', 'Desde', 'Esperando', 'Cobrou'],
+    A.vacuo.map((v) => [v.condominio, v.id, v.responsavel, v.urgencia, v.titulo, '', '', v.autor, v.aberta, h(v.esperando), v.cobrancas ? v.cobrancas + 'x' : '—']), [1, 5]);
+  A.vacuo.forEach((v, i) => {
+    r.getRange(vi + i, 5, 1, 3).merge().setWrap(true);
+    r.getRange(vi + i, 10).setFontColor(v.esperando > 8 ? RUIM : v.esperando > 4 ? ALERTA : TEXTO).setFontWeight('bold');
+    if (v.cobrancas) r.getRange(vi + i, 11).setFontColor(RUIM).setFontWeight('bold');
+  });
+
+  titulo('Por condomínio', 'os que mais precisam de atenção primeiro');
+  tabela(['Condomínio', 'Pedidos', 'Respondidos', '%', '1ª resposta (média)', 'Em até 4h', 'No vácuo', 'Atrasadas', 'Cobranças', 'Concluídas', 'Solução (média)'],
+    A.porCondo.map((p) => [p.nome, p.recebidas, p.respondidas, pct(p.pctRespondidas), h(p.tempoMedio), pct(p.em4h), p.semResposta, p.atrasadas, p.cobrancas, p.concluidas,
+      p.solucaoMedia == null ? '—' : String(p.solucaoMedia).replace('.', ',') + ' dias']));
+
+  titulo('Quem respondeu', 'pessoa da equipe que deu a 1ª resposta');
+  tabela(['Pessoa', 'Respostas', '1ª resposta (média)'], A.porQuem.map((p) => [p.nome, p.respostas, h(p.tempoMedio)]));
+  r.setFrozenRows(2);
 }
