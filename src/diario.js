@@ -88,18 +88,32 @@ export function textoTarde(p) {
     (est ? `\n_* saída estimada (10 min após a última mensagem)_` : '');
 }
 
+// Resumo geral (Falando com a Cheru): as idas do dia por CONDOMÍNIO (ordem alfabética), com quem foi e o horário
 export async function textoGeral(d) {
   const agora = new Date();
   const hoje = new Date(Date.UTC(br(agora).getUTCFullYear(), br(agora).getUTCMonth(), br(agora).getUTCDate()) + OFFSET);
+  const amanha = new Date(hoje.getTime() + 86400000);
   let leit = 0;
   try { leit = (await q(`SELECT COUNT(*)::int AS n FROM leituras WHERE criado_em >= $1 AND origem = 'grupo'`, [hoje])).rows[0].n; } catch {}
+  const { itens } = await universo();
+  const nomeDe = (v) => itens.find((i) => i.condo_key === v.condo_key)?.nome || v.condo_nome || v.condo_key;
+  const vis = (await q(`SELECT * FROM visitas WHERE COALESCE(entrada, saida, ultima_atividade) >= $1 AND COALESCE(entrada, saida, ultima_atividade) < $2`,
+    [hoje, amanha])).rows;
+  const faixa = (v) => (v.origem === 'lista' || !v.entrada ? 'horário não informado'
+    : `${hora(v.entrada)} às ${v.saida ? `${hora(v.saida)}${v.saida_estimada ? '*' : ''}` : 'em andamento'}`);
+  const linha = (v) => `• *${nomeDe(v)}* — ${v.vistoriador || 'Equipe'} · ${faixa(v)}` +
+    (v.tipo !== 'ordinaria' && v.motivo ? ` · ${v.motivo}` : '');
+  const ordem = (a, b) => nomeDe(a).localeCompare(nomeDe(b), 'pt-BR');
+  const vist = vis.filter((v) => v.tipo === 'ordinaria').sort(ordem);
+  const extras = vis.filter((v) => v.tipo !== 'ordinaria').sort(ordem);
   const tot = d.pessoas.reduce((t, p) => t + p.total, 0), feitas = d.pessoas.reduce((t, p) => t + p.feitas, 0);
-  const hojeV = d.pessoas.reduce((t, p) => t + p.hoje.length, 0), hojeE = d.pessoas.reduce((t, p) => t + p.extras.length, 0);
+  const est = vis.some((v) => v.saida_estimada);
   return `📋 *Resumo do dia — equipe* · ${ds(agora)} ${dm(agora)}\n` +
-    `✅ Vistorias hoje: *${hojeV}* · ➕ idas extras: ${hojeE} · 📏 leituras registradas: ${leit}\n\n` +
-    d.pessoas.map((p) => `• *${p.nome}* — ${p.hoje.length ? `${p.hoje.length} hoje (${p.hoje.map((x) => x.nome).join(', ')})` : 'nenhuma hoje'}` +
-      `${p.extras.length ? ` + ${p.extras.length} extra(s)` : ''} · semana ${p.feitas}/${p.total} (${pct(p.feitas, p.total)}%)`).join('\n') +
-    `\n\n📊 *Semana:* ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam ${tot - feitas}`;
+    `✅ Vistorias hoje: *${vist.length}* · ➕ idas extras: ${extras.length} · 📏 leituras registradas: ${leit}\n\n` +
+    (vist.length ? `✅ *Vistorias realizadas hoje (${vist.length})*\n${vist.map(linha).join('\n')}\n\n` : 'Nenhuma vistoria registrada hoje.\n\n') +
+    (extras.length ? `➕ *Idas extras (${extras.length})*\n${extras.map(linha).join('\n')}\n\n` : '') +
+    `📊 *Semana:* ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam ${tot - feitas}` +
+    (est ? `\n_* saída estimada (10 min após a última mensagem)_` : '');
 }
 
 async function grupoGeral() {
