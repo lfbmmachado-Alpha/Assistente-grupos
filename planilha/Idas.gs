@@ -121,6 +121,7 @@ function atualizarIdas() {
     .sort((a, b) => (b[1] - a[1]) || (String(b[10]).localeCompare(String(a[10]))));
 
   sh.clearContents();
+  colunas(sh, COL_OBS);
   sh.getRange(1, 1, 1, COL_OBS).setValues([CAB]);
   if (linhas.length) {
     sh.getRange(2, 11, linhas.length, 2).setNumberFormat('@'); // Entrada/Saída como texto (09:10)
@@ -133,15 +134,31 @@ function atualizarIdas() {
   const quando = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd/MM/yyyy HH:mm');
   sh.getRange('A1').setNote('Atualizado em ' + quando);
 
-  if (dados.leituras) escreverLeituras(ss, dados.leituras);
-  if (dados.pendencias) { try { escreverPendencias(ss, dados.pendencias); } catch (e) { console.error('pendências: ' + e.message); } }
-  if (dados.atendimento) { try { escreverAtendimento(ss, dados.atendimento); } catch (e) { console.error('atendimento: ' + e.message); } }
-  escreverListas(ss, linhas.map((l) => l[5]));
-  const filtroPainel = escreverPainel(ss, dados.painel || {}, quando);
-  if (!ss.getSheetByName(ABA_ASSEMBLEIA)) criarAssembleia(ss);
-  ss.getSheetByName(ABA_ASSEMBLEIA).getRange('H2').setValue('Atualizado em ' + quando);
-  try { escreverAbaSemana(ss); } catch (e) { console.error('aba semana: ' + e.message); }
-  try { protegerAbas(ss, filtroPainel); } catch (e) { console.error('proteção: ' + e.message); }
+  // Cada aba é refeita separadamente: se uma der erro, as outras continuam sendo atualizadas
+  // (antes, um erro na aba Leituras parava tudo e o Resumo e as Vistorias da semana ficavam velhos).
+  const erros = [];
+  const etapa = (nome, fn) => {
+    try { return fn(); } catch (e) { console.error(nome + ': ' + (e.stack || e.message)); erros.push(nome + ': ' + e.message); return null; }
+  };
+  etapa('Lista de condomínios', () => escreverListas(ss, linhas.map((l) => l[5])));
+  const filtroPainel = etapa('Resumo', () => escreverPainel(ss, dados.painel || {}, quando));
+  etapa('Vistorias da semana', () => escreverAbaSemana(ss));
+  if (dados.leituras) etapa('Leituras', () => escreverLeituras(ss, dados.leituras));
+  if (dados.pendencias) etapa('Pendências', () => escreverPendencias(ss, dados.pendencias));
+  if (dados.atendimento) etapa('Atendimento', () => escreverAtendimento(ss, dados.atendimento));
+  etapa('Assembleia', () => {
+    if (!ss.getSheetByName(ABA_ASSEMBLEIA)) criarAssembleia(ss);
+    ss.getSheetByName(ABA_ASSEMBLEIA).getRange('H2').setValue('Atualizado em ' + quando);
+  });
+  etapa('Proteção', () => protegerAbas(ss, filtroPainel || undefined));
+  sh.getRange('A1').setNote('Atualizado em ' + quando + (erros.length ? '\n\nCom erro:\n' + erros.join('\n') : ''));
+  if (erros.length) { try { ss.toast('Atualizado, mas com erro em: ' + erros.join(' | '), 'Alpha', 15); } catch (e) {} }
+}
+
+// Garante que a aba tenha pelo menos n colunas (o Google recusa mexer em coluna que não existe).
+function colunas(sh, n) {
+  const max = sh.getMaxColumns();
+  if (max < n) sh.insertColumnsAfter(max, n - max);
 }
 
 // ---------------------------------------------------------------- aba Idas
@@ -481,6 +498,7 @@ function usarPortugues(ss) {
 // ---------------------------------------------------------------- aba Assembleia
 function criarAssembleia(ss) {
   const a = ss.insertSheet(ABA_ASSEMBLEIA, 0);
+  colunas(a, 9);
   a.setHiddenGridlines(true);
   [110, 50, 110, 145, 230, 70, 70, 75, 220].forEach((w, i) => a.setColumnWidth(i + 1, w));
 
@@ -574,6 +592,7 @@ function escreverLeituras(ss, L) {
   const nc = cab.length;
   if (sh.getFilter()) sh.getFilter().remove();
   sh.clearContents();
+  colunas(sh, nc); // um mês novo vira uma coluna nova
   sh.getRange(1, 1, Math.max(linhas.length + 1, 2), nc).setNumberFormat('@');
   sh.getRange(1, 1, 1, nc).setValues([cab]).setFontWeight('bold').setBackground(AZUL).setFontColor('#ffffff')
     .setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
