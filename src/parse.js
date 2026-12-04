@@ -19,8 +19,9 @@ export function extrairConteudo(raw) {
   const m = desembrulhar(raw);
   if (m.conversation) return { text: m.conversation, ctx: null };
   if (m.extendedTextMessage) return { text: m.extendedTextMessage.text || '', ctx: m.extendedTextMessage.contextInfo };
-  if (m.imageMessage) return { text: m.imageMessage.caption || '[imagem]', ctx: m.imageMessage.contextInfo };
-  if (m.videoMessage) return { text: m.videoMessage.caption || '[vídeo]', ctx: m.videoMessage.contextInfo };
+  // foto/vídeo com legenda continua marcado como mídia ("[imagem] Hall ok"): a presença no local vem da foto
+  if (m.imageMessage) return { text: m.imageMessage.caption ? `[imagem] ${m.imageMessage.caption}` : '[imagem]', ctx: m.imageMessage.contextInfo };
+  if (m.videoMessage) return { text: m.videoMessage.caption ? `[vídeo] ${m.videoMessage.caption}` : '[vídeo]', ctx: m.videoMessage.contextInfo };
   if (m.documentMessage) {
     const d = m.documentMessage;
     return { text: d.caption || `[documento] ${d.fileName || ''}`.trim(), ctx: d.contextInfo, documento: { mimetype: d.mimetype || '', nome: d.fileName || '' } };

@@ -92,7 +92,7 @@ async function processar(d) {
       if (await tratarResposta(msg)) return;
       if (await respostaVinculos(msg.text)) return;
       // Conversa livre: qualquer mensagem sua (sem "!") vira pergunta para a IA
-      if (msg.text.trim().length < 3 || /^\[(imagem|vídeo|documento)/.test(msg.text)) {
+      if (msg.text.trim().length < 3 || /^\[(imagem|vídeo|documento)\]$/.test(msg.text.trim())) {
         console.log(`[conversa] ignorada (curta ou mídia sem texto): ${msg.text.slice(0, 40)}`);
         return;
       }

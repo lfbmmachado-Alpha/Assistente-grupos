@@ -149,7 +149,7 @@ const PREFILTRO = /(cheg|estou n|estamos n|t[oô] n[oa]|presente|no local|aqui n
 // Prova de que a pessoa ESTÁ ou ESTEVE no condomínio. Sem isso (e sem foto/vídeo), mensagem de texto não vira ida:
 // avisar, responder, cobrar ou combinar pelo grupo não é ir ao condomínio.
 // Presença FORTE: a pessoa diz com todas as letras que está/esteve no condomínio fazendo algo
-export const PRESENCA_FORTE = /(cheguei|chegamos|chegando a[ií]|estou aqui|estamos aqui|t[oô] aqui|aqui n[oa] (condom|pr[eé]dio|edif|port|garag|local)|(estou|estamos|t[oô]) n[oa] (condom|pr[eé]dio|edif|local|hall|t[eé]rreo|subsolo|telhado|sal[aã]o|playground|portaria|garagem|guarita|cobertura|piscina|casa de|[aá]rea)|no local|in loco|estive|estivemos|(estou|estamos) (realizando|fazendo) (a |uma )?(vistoria|visita|ronda|leitura)|realizando (a |uma )?(vistoria|visita|ronda)|em vistoria|vistoria (realizada|feita|conclu|finaliz|em andamento)|fiz a (vistoria|visita|leitura|entrega|ronda)|realizei a (vistoria|visita|leitura)|segue[m]? (a |as |o |os )?(fotos?|imagens?|v[ií]deos?|registros?)|seguem fotos|fotos? (da|do|de) (vistoria|visita)|sa[ií]ndo do (condom|pr[eé]dio|edif))/i;
+export const PRESENCA_FORTE = /(cheguei|chegamos|chegando a[ií]|estou aqui|estamos aqui|t[oô] aqui|aqui n[oa] (condom|pr[eé]dio|edif|port|garag|local)|(estou|estamos|t[oô]) n[oa] (condom|pr[eé]dio|edif|local|hall|t[eé]rreo|subsolo|telhado|sal[aã]o|playground|portaria|garagem|guarita|cobertura|piscina|casa de|[aá]rea)|no local|in loco|estive|estivemos|(estou|estamos) (realizando|fazendo) (a |uma )?(vistoria|visita|ronda|leitura)|realizando (a |uma )?(vistoria|visita|ronda)|em vistoria|vistoria (realizada|feita|conclu|finaliz|em andamento)|(realizei|realizamos|realizad[ao]s?|fiz|fizemos|feit[ao]|conclu[ií]\w*|finalizad[ao]|finalizamos|finalizei) (a |uma |nossa |mais uma |hoje a )?(vistoria|visita|ronda)|vistoria(?:(?! (?:ser[aá]o?|vai|ir[aá]|deve)(?= |$)) \S+){1,3} (realizada|feita|conclu[ií]da|finalizada)|fiz a (vistoria|visita|leitura|entrega|ronda)|realizei a (vistoria|visita|leitura)|segue[m]? (a |as |o |os )?(fotos?|imagens?|v[ií]deos?|registros?)|seguem fotos|fotos? (da|do|de) (vistoria|visita)|sa[ií]ndo do (condom|pr[eé]dio|edif))/i;
 // Presença FRACA: providência no local ou item de checklist ("Extintores ok", "Limpeza sendo conferida")
 export const PRESENCA = new RegExp(PRESENCA_FORTE.source + '|' +
   /(passei (a[ií]|aqui|hoje|n[oa] |pel[oa])|fui (a[ií]|hoje|n[oa] |ao |at[eé])|fomos (a[ií]|hoje|n[oa] |ao )|realizei|realizamos|finaliz|sa[ií]ndo|deixei|entreguei|retirei|levei|acompanhei|acompanhando|verifiquei|verificando|constatei|conferi |conferindo|sendo conferid|sendo verificad|\b(ok|conferid[oa]s?|verificad[oa]s?|funcionando|em ordem)\s*[.!✅👍]*$)/.source, 'i');
@@ -315,7 +315,7 @@ async function fecharAnteriores(vistoriador, condoKey, ts) {
 // Se ele voltar a mandar mensagem dali a pouco, a visita reabre sozinha (visitaAberta).
 export async function fecharDia() {
   const abertas = (await q(
-    `SELECT * FROM visitas WHERE saida IS NULL AND entrada IS NOT NULL AND origem <> 'lista'
+    `SELECT * FROM visitas WHERE saida IS NULL AND entrada IS NOT NULL AND origem NOT IN ('lista', 'lista_hora')
        AND COALESCE(GREATEST(ultima_atividade, entrada), entrada) < now() - interval '40 minutes'`
   )).rows;
   for (const v of abertas) {
@@ -363,7 +363,8 @@ async function processarVisitaAgora(chat, condoKey, msg) {
   const aberta = await visitaAberta(condoKey, vistoriador, ts);
   if (aberta) await q(`UPDATE visitas SET ultima_atividade = $2 WHERE id = $1`, [aberta.id, ts]);
   // Foto/vídeo sem legenda mandado por funcionário: conta como presença no local
-  const soMidia = /^\[(imagem|vídeo)\]$/.test(String(msg.text).trim());
+  // foto/vídeo (com ou sem legenda) mandado por funcionário conta como presença no local
+  const soMidia = /^\[(imagem|vídeo)\]/.test(String(msg.text).trim());
   if (soMidia && (msg.equipe || (await vistoriadorPeloNome(msg.authorName)))) {
     if (aberta) return 'durante';
     await fecharAnteriores(vistoriador, condoKey, ts);
@@ -570,6 +571,7 @@ const pct = (ok, total) => (total ? Math.round((ok / total) * 100) : 0);
 function quando(v) {
   const ref = v.entrada || v.saida || v.ultima_atividade;
   if (v.origem === 'lista') return `${diaSemana(ref)} ${dataCurta(ref)} · horário não informado 📝`;
+  if (v.origem === 'lista_hora' && !v.saida) return `${diaSemana(ref)} ${dataCurta(ref)} · ${hora(v.entrada)} 📝`;
   const e = v.entrada ? hora(v.entrada) : '?';
   const hojeBR = dataLonga(new Date());
   let s;
@@ -1062,9 +1064,34 @@ function lerLista(texto) {
 
 const nomeProprio = (s) => String(s || '').toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
 
+// Lista livre, do jeito que se digita no celular: "Ana clara dia 2 10:50", "Leste.  Dia 2 17:18", "Beatriz dis 2l. 11:42",
+// "Cecília. Dis 3. 8:37", "Piemonte 03/12 11:38". Sem nome de quem foi: fica com o responsável do condomínio no quadro.
+export function lerListaLivre(texto) {
+  const hoje = new Date(Date.now() - OFFSET);
+  const itens = [];
+  for (const bruta of String(texto).split('\n')) {
+    const l = bruta.replace(/[*_]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!l) continue;
+    const m = l.match(/^(.+?)[\s.,-]+(?:d[ia][as]?\.?\s*)?(\d{1,2})(?:\s*\/\s*(\d{1,2}))?\w?[\s.,-]+(\d{1,2})\s*[:h.]\s*(\d{2})\s*[.]?$/i);
+    if (!m) continue;
+    const nome = m[1].replace(/[\s.,-]+(d[ia][as]?|dia)$/i, '').trim();
+    const dia = Number(m[2]);
+    let mes = m[3] ? Number(m[3]) : hoje.getUTCMonth() + 1;
+    let ano = hoje.getUTCFullYear();
+    if (!m[3] && dia > hoje.getUTCDate()) { mes -= 1; if (mes < 1) { mes = 12; ano -= 1; } } // "dia 30" no começo do mês = mês passado
+    if (dia < 1 || dia > 31 || Number(m[4]) > 23) continue;
+    itens.push({ nome, data: `${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`,
+      hora: `${String(Number(m[4])).padStart(2, '0')}:${m[5]}`, quem: null, extras: [], obs: '' });
+  }
+  return itens;
+}
+
 export async function compararLista(texto, { lancar = false } = {}) {
-  const itens = lerLista(texto);
-  if (!itens.length) return ['Não reconheci nenhuma linha. Formato: NOME  dd/mm/aaaa  QUEM (uma por linha, pode colar da planilha).'];
+  let itens = lerLista(texto);
+  if (!itens.length) itens = lerListaLivre(texto);
+  if (!itens.length) return ['Não reconheci nenhuma linha. Formatos aceitos (uma por linha):\n• NOME  dd/mm/aaaa  QUEM (colado da planilha)\n• Nome dia 2 10:50'];
+  const u = await universo();
+  const respDe = (ck) => u.itens.find((i) => i.condo_key === ck)?.vistoriador || 'Equipe';
   const condos = await listCondos();
   const nomesLista = itens.map((i) => i.nome);
   const apelidos = await getApelidos();
@@ -1083,10 +1110,18 @@ export async function compararLista(texto, { lancar = false } = {}) {
     else {
       faltam.push({ it, c });
       if (lancar) {
-        await q(
-          `INSERT INTO visitas (condo_key, condo_nome, vistoriador, tipo, motivo, entrada, ultima_atividade, origem)
-           VALUES ($1,$2,$3,'ordinaria','lançada pela lista',$4,$4,'lista')`,
-          [c.condo_key, c.condo_name, nomeProprio(it.quem), dataHoraBR(it.data, '12:00')]);
+        if (it.hora) {
+          // com horário informado: entra com a hora certa (sem saída; a planilha mostra só a entrada)
+          await q(
+            `INSERT INTO visitas (condo_key, condo_nome, vistoriador, tipo, motivo, entrada, ultima_atividade, origem)
+             VALUES ($1,$2,$3,'ordinaria','vistoria (lançada pela lista)',$4,$4,'lista_hora')`,
+            [c.condo_key, c.condo_name, it.quem ? nomeProprio(it.quem) : respDe(c.condo_key), dataHoraBR(it.data, it.hora)]);
+        } else {
+          await q(
+            `INSERT INTO visitas (condo_key, condo_nome, vistoriador, tipo, motivo, entrada, ultima_atividade, origem)
+             VALUES ($1,$2,$3,'ordinaria','lançada pela lista',$4,$4,'lista')`,
+            [c.condo_key, c.condo_name, nomeProprio(it.quem), dataHoraBR(it.data, '12:00')]);
+        }
         lancadas.push(it);
       }
     }
@@ -1115,7 +1150,7 @@ export async function compararLista(texto, { lancar = false } = {}) {
     `\nRegistradas: ${itens.length ? Math.round((ok.length / itens.length) * 100) : 0}% da sua lista`
   );
   if (faltam.length) {
-    msgs.push(`❌ *Não estavam no sistema*\n\n${faltam.map(({ it, c }) => `• ${it.nome} → ${c.condo_name}\n   ${it.data} · ${nomeProprio(it.quem)}`).join('\n')}` +
+    msgs.push(`❌ *Não estavam no sistema*\n\n${faltam.map(({ it, c }) => `• ${it.nome} → ${c.condo_name}\n   ${it.data}${it.hora ? ` ${it.hora}` : ''} · ${it.quem ? nomeProprio(it.quem) : respDe(c.condo_key)}`).join('\n')}` +
       (lancar ? '' : `\n\nPara lançar todas de uma vez, mande a mesma lista com *!vistorias lancar* na primeira linha.`));
   }
   if (semGrupo.length) {
