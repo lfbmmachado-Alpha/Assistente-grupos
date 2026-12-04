@@ -15,6 +15,7 @@
  */
 
 const URL_IDAS = 'COLE_AQUI_O_LINK_DO_!planilha';
+const VERSAO = 'versão 04/12 v2'; // aparece no aviso ao atualizar: confirma que o código novo está valendo
 
 // Só se o script for criado FORA da planilha (em script.google.com → Novo projeto):
 // cole aqui o ID da planilha (o trecho entre /d/ e /edit no endereço dela). Dentro da planilha, deixe vazio.
@@ -110,7 +111,12 @@ function atualizarIdas() {
   const criterios = {};
   const filtro = sh.getFilter();
   if (filtro) {
-    for (let c = 1; c <= COL_OBS; c++) { const k = filtro.getColumnFilterCriteria(c); if (k) criterios[c] = k.copy().build(); }
+    // o filtro pode ter sido recriado por alguém cobrindo menos colunas: lê só as colunas que ele tem
+    try {
+      const fr = filtro.getRange();
+      const ini = fr.getColumn(), fim = Math.min(COL_OBS, ini + fr.getNumColumns() - 1);
+      for (let c = ini; c <= fim; c++) { const k = filtro.getColumnFilterCriteria(c); if (k) criterios[c] = k.copy().build(); }
+    } catch (e) { console.error('filtro: ' + e.message); }
     filtro.remove();
   }
 
@@ -130,7 +136,7 @@ function atualizarIdas() {
   }
   layoutIdas(sh, linhas.length, nova);
   const novo = sh.getRange(1, 1, Math.max(linhas.length + 1, 2), COL_OBS).createFilter();
-  Object.keys(criterios).forEach((c) => novo.setColumnFilterCriteria(Number(c), criterios[c]));
+  Object.keys(criterios).forEach((c) => { try { novo.setColumnFilterCriteria(Number(c), criterios[c]); } catch (e) {} });
   const quando = Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd/MM/yyyy HH:mm');
   sh.getRange('A1').setNote('Atualizado em ' + quando);
 
@@ -152,7 +158,7 @@ function atualizarIdas() {
   });
   etapa('Proteção', () => protegerAbas(ss, filtroPainel || undefined));
   sh.getRange('A1').setNote('Atualizado em ' + quando + (erros.length ? '\n\nCom erro:\n' + erros.join('\n') : ''));
-  if (erros.length) { try { ss.toast('Atualizado, mas com erro em: ' + erros.join(' | '), 'Alpha', 15); } catch (e) {} }
+  try { ss.toast(erros.length ? 'Atualizado, mas com erro em: ' + erros.join(' | ') : 'Planilha atualizada (' + VERSAO + ').', 'Alpha', erros.length ? 15 : 5); } catch (e) {}
 }
 
 // Garante que a aba tenha pelo menos n colunas (o Google recusa mexer em coluna que não existe).
@@ -179,6 +185,7 @@ function layoutIdas(sh, n, primeiraVez) {
   sh.getRange(2, COL_OBS, lin, 1).setBackground('#fff9e6'); // coluna para você escrever
 
   if (primeiraVez) {
+    colunas(sh, LARG.length);
     LARG.forEach((w, i) => sh.setColumnWidth(i + 1, w));
     sh.hideColumns(1);   // ID (usado só para manter as observações)
     sh.hideColumns(4);   // Semana (início) — continua disponível no filtro ao reexibir
