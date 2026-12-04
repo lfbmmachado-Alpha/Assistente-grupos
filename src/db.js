@@ -131,7 +131,9 @@ export async function saveMessage(m) {
   const r = await q(
     `INSERT INTO messages (id, chat_jid, ts, author_jid, author_name, from_me, kind, text, quoted_id, quoted_text)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-     ON CONFLICT (id) DO NOTHING`,
+     ON CONFLICT (id) DO UPDATE SET text = EXCLUDED.text
+       -- mensagem antiga de foto/vídeo guardada só com a legenda: passa a ter a marca de mídia ("[imagem] Hall")
+       WHERE (EXCLUDED.text LIKE '[imagem]%' OR EXCLUDED.text LIKE '[vídeo]%') AND messages.text NOT LIKE '[%'`,
     [m.id, m.chatJid, m.ts, m.authorJid, m.authorName, m.fromMe, m.kind, m.text, m.quotedId, m.quotedText]
   );
   return r.rowCount === 1; // false = duplicada

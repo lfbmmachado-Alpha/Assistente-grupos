@@ -1,0 +1,62 @@
+// Revisão pontual das vistorias desta semana (pedida pelo Luiz em 04/12/2026), feita uma vez só, sozinha, depois do deploy:
+//  1) busca de novo as mensagens de todos os grupos (as fotos com legenda passam a ser reconhecidas como foto);
+//  2) aplica as regras novas de detecção às mensagens da semana;
+//  3) faz a leitura completa da semana com a IA (verificação geral);
+//  4) lança, com o horário informado, as idas da lista do Luiz que ainda faltarem;
+//  5) manda o resultado no grupo de sugestões.
+import { getSetting, setSetting, listCondos } from './db.js';
+import { sendToSuggestionGroup } from './util.js';
+import { importarHistorico } from './estudo.js';
+import { reprocessarSemana, verificarSemana, compararLista } from './visitas.js';
+
+const LISTA_LUIZ_0412 = `Ana clara dia 2 10:50
+Andares dia 3 8:55
+Mont alto dia 3 9:38
+Rita Maria dia 3 10:36
+Leste dia 2 17:18
+Beatriz dia 2 11:42
+Cecília dia 3 8:37
+Di Cavalcanti dia 2 18:55
+Dona Conceição dia 3 11:12
+Fabiano Cançado dia 2 15:41
+Green ville dia 2 14:37
+Ipe Amarelo dia 3 9:59
+Maria da Conceição dia 2 13:08
+Nicolau dia 2 16:03
+Maria Cecília dia 2 11:16
+Maria do Carmo dia 2 15:23
+Maria nilza dia 2 16:30
+Piemonte dia 3 11:38
+Torino dia 3 10:35
+Valmir dia 3 8:55
+Ulysses dia 2 16:27`;
+
+export async function revisaoPontual() {
+  const chave = 'revisao_vistorias_20261204';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-07T03:00:00Z')) return; // só vale para a semana de 30/11 a 06/12
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup('🔎 *Revisão das vistorias da semana* (30/11 a 06/12) começando: vou reler todos os grupos com as regras novas. Leva alguns minutos…');
+  try {
+    let importadas = 0;
+    for (const c of await listCondos()) {
+      try { importadas += (await importarHistorico(c.condo_key)).novas; } catch (e) { console.error('[revisão] histórico', c.condo_name, e.message); }
+    }
+    const rel = await reprocessarSemana(0);
+    const ver = await verificarSemana(0);
+    const lista = await compararLista(LISTA_LUIZ_0412, { lancar: true });
+    const achadas = ver.achados.map(({ it, v, tipo }) => `• *${it.nome}* — ${v.data} ${v.entrada}${v.saida ? `–${v.saida}` : ''} · ${v.quem || 'equipe'} · ${tipo === 'ordinaria' ? 'vistoria' : 'extra'}`);
+    await sendToSuggestionGroup(
+      `✅ *Revisão concluída*\n\n` +
+      `📥 ${importadas} mensagem(ns) atualizada(s)/recuperada(s) dos grupos\n` +
+      `🔁 Regras novas (fotos com legenda, "foi realizada a vistoria"…): *${rel.novas}* ida(s) nova(s)\n` +
+      `🔎 Leitura completa da semana: *${ver.achados.length}* ida(s) encontrada(s) em ${ver.conferidos} condomínio(s)` +
+      (achadas.length ? `\n\n${achadas.slice(0, 40).join('\n')}` : '') +
+      `\n\nA sua lista de 21 idas (2 e 3/12) foi conferida em seguida 👇`);
+    for (const m of lista) await sendToSuggestionGroup(m);
+    await sendToSuggestionGroup('Veja como ficou a semana: *!vistorias*\nSe alguma ida estiver errada: *!vistorias Nome* → *!visita remover N*');
+  } catch (e) {
+    console.error('[revisão]', e);
+    await sendToSuggestionGroup(`❌ A revisão parou no meio: ${e.message}. Mande *!vistorias verificar* para tentar de novo.`);
+  }
+}
