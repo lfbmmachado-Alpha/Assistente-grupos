@@ -75,3 +75,31 @@ export async function correcaoLeituras1209() {
     'Ana Clara Santos e Ulysses Cruz Junior, 02/12 (Janaína). A linha "Ana Clara… Aplicativo" estava sendo confundida com o Antares; já corrigi a leitura da lista.');
 }
 
+// Correção pontual (pedida pelo Luiz em 09/12/2026): editais de convocação mandados como imagem pelo
+// atendimento estavam virando ida (Lília 07/12 e 09/12, Regina 07/12). Apaga as idas abertas só por
+// imagem de documento nos últimos 14 dias e marca o dia como descartado, para a verificação não lançar de novo.
+export async function limparEditais1209() {
+  const chave = 'limpeza_editais_20261209';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-14T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { pool } = await import('./db.js');
+  const { ehDocumento, dataCurta, hora, diaBR } = await import('./visitas.js');
+  const vis = (await pool.query(`SELECT * FROM visitas WHERE motivo = 'fotos no grupo' AND entrada > now() - interval '14 days' ORDER BY entrada`)).rows
+    .filter((v) => ehDocumento(v.entrada_txt));
+  if (!vis.length) return;
+  let desc = [];
+  try { desc = JSON.parse(await getSetting('visitas_descartadas', '[]')); } catch {}
+  for (const v of vis) {
+    await pool.query('DELETE FROM visitas WHERE id = $1', [v.id]);
+    const k = `${v.condo_key}|${diaBR(v.entrada)}`;
+    if (!desc.includes(k)) desc.push(k);
+  }
+  await setSetting('visitas_descartadas', JSON.stringify(desc.slice(-500)));
+  const { ajustarOrdinarias } = await import('./visitas.js');
+  await ajustarOrdinarias();
+  await sendToSuggestionGroup(`🗑️ *Idas apagadas:* ${vis.length} que eram só edital/comunicado mandado como imagem, não visita:\n` +
+    vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador})`).join('\n') +
+    '\n\nDaqui para frente, edital, convocação, comunicado ou circular mandado como imagem não conta mais como ida.');
+}
+

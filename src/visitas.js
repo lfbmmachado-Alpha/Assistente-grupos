@@ -95,6 +95,7 @@ export const hora = (d) => fmt(d, { hour: '2-digit', minute: '2-digit' });
 export const dataCurta = (d) => fmt(d, { day: '2-digit', month: '2-digit' });
 const dataLonga = (d) => fmt(d, { day: '2-digit', month: '2-digit', year: 'numeric' });
 const diaBR = (d) => dataLonga(d);
+export { diaBR };
 
 // Semana de segunda 00:00 a domingo 23:59 (horário de Brasília). offset -1 = semana passada
 export function semana(offset = 0, ref = new Date()) {
@@ -155,6 +156,17 @@ export const PRESENCA = new RegExp(PRESENCA_FORTE.source + '|' +
   /(passei (a[ií]|aqui|hoje|n[oa] |pel[oa])|fui (a[ií]|hoje|n[oa] |ao |at[eé])|fomos (a[ií]|hoje|n[oa] |ao )|realizei|realizamos|finaliz|sa[ií]ndo|deixei|entreguei|retirei|levei|acompanhei|acompanhando|verifiquei|verificando|constatei|conferi |conferindo|sendo conferid|sendo verificad|\b(ok|conferid[oa]s?|verificad[oa]s?|funcionando|em ordem)\s*[.!✅👍]*$)/.source, 'i');
 // Comunicado aos moradores ("Prezados moradores… gostaria de informar…"): só conta com presença FORTE
 const COMUNICADO = /^\s*(\*?\s*)?(prezad[oa]s?|caros?|senhores|informamos|comunicado|aviso|ol[aá],? (moradores|cond[oô]minos|pessoal)|bom dia,? (moradores|cond[oô]minos|pessoal|prezad))|gostaria de (informar|comunicar|avisar)|vimos (por meio|informar)/i;
+// Foto/vídeo/PDF cuja legenda é um documento (edital, convocação, comunicado, circular, ata, prestação de contas…)
+// e que não fala de presença no local ("edital afixado no hall" continua contando).
+const DOCUMENTO = /^[\s*_~]*(edital|convoca[çc][aã]o|circular|comunicado|aviso|informativo|ata (da|de)|presta[çc][aã]o de contas|balancete|regimento|convite|lembrete)\b|ficam convocad/i;
+export function ehDocumento(texto) {
+  const t = String(texto || '').trim();
+  const m = t.match(/^\[(imagem|vídeo|documento)\]\s*/);
+  if (!m) return false;
+  const legenda = t.slice(m[0].length);
+  if (!DOCUMENTO.test(legenda)) return false;
+  return !temPresenca(legenda) && !/(a)?fixad[oa]|entreg(ue|amos|ei)|deixad[oa] n[oa]/i.test(legenda);
+}
 export function temPresenca(texto) {
   const t = String(texto || '');
   return COMUNICADO.test(t) ? PRESENCA_FORTE.test(t) : PRESENCA.test(t);
@@ -360,9 +372,10 @@ async function processarVisitaAgora(chat, condoKey, msg) {
   // mesma mensagem já registrada (reprocessamento)
   const ja = await q(`SELECT 1 FROM visitas WHERE condo_key = $1 AND (entrada = $2 OR saida = $2) LIMIT 1`, [condoKey, ts]);
   if (ja.rows.length) return 'repetida';
+  // edital, convocação, comunicado, circular… mandado como imagem é documento do escritório, não ida
+  if (ehDocumento(msg.text)) return 'nenhum';
   const aberta = await visitaAberta(condoKey, vistoriador, ts);
   if (aberta) await q(`UPDATE visitas SET ultima_atividade = $2 WHERE id = $1`, [aberta.id, ts]);
-  // Foto/vídeo sem legenda mandado por funcionário: conta como presença no local
   // foto/vídeo (com ou sem legenda) mandado por funcionário conta como presença no local
   const soMidia = /^\[(imagem|vídeo)\]/.test(String(msg.text).trim());
   if (soMidia && (msg.equipe || (await vistoriadorPeloNome(msg.authorName)))) {
