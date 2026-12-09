@@ -111,10 +111,15 @@ export function lerLinhas(texto) {
     const l = bruta.replace(/[*_~]/g, ' ').replace(/^\s*[-•·]+\s*/, '').trim();
     if (!l || /^leituras?\s+m[eê]s/i.test(l)) continue;
     // data como 08/12, 08/12/2026, 08-12 ou 08.12
-    const md = l.match(/(?<!\d)(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?(?!\d)/);
+    const RE_DATA = /(?<!\d)(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?(?!\d)/;
+    const md = l.match(RE_DATA);
     const mq = l.match(/\(([^)]+)\)/);
-    const nome = l.replace(/\([^)]*\)/g, ' ').replace(/(?<!\d)(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?(?!\d)/g, ' ')
-      .replace(/[✅✔️☑️]/gu, ' ').replace(/\s[-–—:]+(?=\s|$)/g, ' ').replace(/^[-–—:\s]+|[-–—:\s]+$/g, '').replace(/\s+/g, ' ').trim();
+    const limpar = (x) => x.replace(/\([^)]*\)/g, ' ').replace(new RegExp(RE_DATA.source, 'g'), ' ')
+      .replace(/[✅✔️☑️]/gu, ' ').replace(/\s[-–—:.]+(?=\s|$)/g, ' ').replace(/^[-–—:.\s]+|[-–—:.\s]+$/g, '').replace(/\s+/g, ' ').trim();
+    // o nome é o que vem antes do "(quem)" e da data; o que vem depois é observação
+    // ("Ana Clara (Janaína)02/12. Aplicativo" → "Ana Clara")
+    const corte = Math.min(...[l.indexOf('('), md ? md.index : -1].filter((i) => i > 0), l.length);
+    const nome = limpar(l.slice(0, corte)) || limpar(l);
     if (!nome || nome.length < 2) continue;
     let data = null;
     if (md) {
@@ -134,11 +139,21 @@ export async function registrarLista(texto, { origem = 'grupo', avisarFalhas = t
   let novas = 0;
   const naoAchei = [];
   const registradas = []; // { chave, data } das leituras novas desta lista (para o parabéns de cada leitura)
+  // casa cada linha com o condomínio; se duas linhas caírem no mesmo condomínio no mesmo mês,
+  // fica a que tem o nome igual ao do controle (senão a última), para não ficar trocando a data a cada lista
+  const casadas = [];
   for (const l of linhas) {
     if (!l.data) continue; // sem data: ainda não feita
     if (l.data > hojeBR()) continue; // data futura: digitação errada
     const c = await acharCondominio(l.nome, cad);
     if (!c) { naoAchei.push(l.linha); continue; }
+    const exato = normalize(l.nome) === c.chave || compacto(l.nome) === compacto(c.nome);
+    const k = `${c.chave}|${l.data.slice(0, 7)}`;
+    const i = casadas.findIndex((x) => x.k === k);
+    if (i < 0) casadas.push({ k, l, c, exato });
+    else if (exato || !casadas[i].exato) casadas[i] = { k, l, c, exato };
+  }
+  for (const { l, c } of casadas) {
     // uma leitura por condomínio por mês: se a data foi corrigida na lista, troca
     const mes = l.data.slice(0, 7);
     const ja = (await q(`SELECT id, data::text AS data FROM leituras WHERE chave = $1 AND to_char(data, 'YYYY-MM') = $2`, [c.chave, mes])).rows;

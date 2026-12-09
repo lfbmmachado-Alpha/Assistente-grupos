@@ -58,6 +58,9 @@ export function pontuar(a, b) {
     soma += melhor;
   }
   if (menor.join('').length < 3) return 0;
+  // nome de uma palavra só casado apenas por "abreviação" dentro de um nome maior é chute
+  // ("Ana Clara" não é "Antares", "Ana" não abrevia "Antares")
+  if (menor.length === 1 && soma === 1 && maior.length > 1) return 0;
   return 40 + soma * 5 - (maior.length - menor.length) * 3;
 }
 

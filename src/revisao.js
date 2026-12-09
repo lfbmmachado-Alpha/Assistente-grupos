@@ -60,3 +60,18 @@ export async function revisaoPontual() {
     await sendToSuggestionGroup(`❌ A revisão parou no meio: ${e.message}. Mande *!vistorias verificar* para tentar de novo.`);
   }
 }
+
+// Correção pontual das leituras (pedida pelo Luiz em 09/12/2026): na lista do grupo de controle,
+// "Ana Clara (Janaína)02/12. Aplicativo" caía no Antares e "Ulysses (Janaína) 02/12. Aplicativo." não era
+// reconhecida (a observação depois da data entrava no nome). Registra as duas uma vez, depois do deploy.
+export async function correcaoLeituras1209() {
+  const chave = 'correcao_leituras_20261209';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-12T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { registrarLista } = await import('./leituras.js');
+  const r = await registrarLista('Ulysses (Janaína) 02/12. Aplicativo.\nAna Clara (Janaína)02/12. Aplicativo', { origem: 'lista', avisarFalhas: false });
+  await sendToSuggestionGroup(`📏 *Leituras corrigidas:* ${r.novas} registrada(s) da lista do grupo de controle que tinham ficado de fora — ` +
+    'Ana Clara Santos e Ulysses Cruz Junior, 02/12 (Janaína). A linha "Ana Clara… Aplicativo" estava sendo confundida com o Antares; já corrigi a leitura da lista.');
+}
+

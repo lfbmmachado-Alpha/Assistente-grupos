@@ -49,6 +49,7 @@ async function processar(d) {
   // para incluir a data da leitura). Nos condomínios a edição não gera sugestão nem ida de novo.
   if (msg.editado) {
     if (!msg.fromMe && msg.chatJid === (await getSetting('leituras_grupo_controle'))) {
+      if (/\d{1,2}[\/.-]\d{1,2}/.test(msg.text)) await setSetting('leituras_ultima_lista', msg.text).catch(() => {});
       const r = await registrarLista(msg.text).catch((e) => { console.error('[leituras]', e.message); return null; });
       if (r) console.log(`[leituras] lista editada: ${r.linhas} linha(s), ${r.novas} leitura(s) nova(s)`);
     }
@@ -125,6 +126,7 @@ async function processar(d) {
   // Grupo de controle de leituras: lê a lista de leituras feitas (não é condomínio, não gera sugestão)
   if (msg.chatJid === (await getSetting('leituras_grupo_controle'))) {
     if (!msg.fromMe) {
+      if (/\d{1,2}[\/.-]\d{1,2}/.test(msg.text)) await setSetting('leituras_ultima_lista', msg.text).catch(() => {});
       const r = await registrarLista(msg.text).catch((e) => { console.error('[leituras]', e.message); return null; });
       if (r) console.log(`[leituras] lista recebida: ${r.linhas} linha(s), ${r.novas} leitura(s) nova(s)`);
     }

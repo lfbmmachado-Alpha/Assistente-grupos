@@ -756,7 +756,7 @@ export async function handleCommand(msg, suggestionGroup) {
         '!leituras — situação da semana (todos os líderes)\n!leituras Janaina — só de um líder\n' +
         '!leituras controle = Nome do grupo — grupo onde a equipe manda a lista de leituras feitas\n' +
         '!leituras grupo Carlos = COND. CARLOS — onde avisar cada responsável\n!leituras grupos — ver configuração\n!leituras responsaveis — quem cuida de cada condomínio\n!leituras responsavel Antares = Carlos — troca um\n' +
-        '!leituras enviar [semana|dia] [Líder] — manda os avisos agora\n!leituras importar + lista colada abaixo\n' +
+        '!leituras enviar [semana|dia] [Líder] — manda os avisos agora\n!leituras importar + lista colada abaixo\n!leituras reprocessar — relê a última lista do grupo de controle\n' +
         '!leitura feita Nome dd/mm (Quem)\n!leituras apelido nome da lista = nome do controle\n' +
         '!leituras antecipar Leste [próxima semana] — puxa uma leitura para a semana\n!leituras incluir Nome = Líder · !leituras remover Nome\n!leituras horario semana 07:30 · !leituras horario dia 17:30';
 
@@ -823,6 +823,13 @@ export async function handleCommand(msg, suggestionGroup) {
         const so = args.slice(normalize(args[1] || '') === 'semana' || normalize(args[1] || '') === 'dia' ? 2 : 1).join(' ') || null;
         const n = await L.enviarAvisos(tipo, { so });
         await reply(n ? `📤 Aviso de leituras (${tipo === 'semana' ? 'da semana' : 'do dia'}) enviado para ${n} grupo(s).` : 'Nenhum grupo de líder configurado ainda: !leituras grupo Janaina = COND. JANAINA');
+        return true;
+      }
+      if (sub === 'reprocessar' || sub === 'reler') {
+        const ultima = await getSetting('leituras_ultima_lista', '');
+        if (!ultima) { await reply('Ainda não guardei nenhuma lista do grupo de controle. Ela é guardada a partir da próxima que a equipe mandar.'); return true; }
+        const r = await L.registrarLista(ultima, { origem: 'lista' });
+        await reply(`📏 Última lista do grupo de controle relida: ${r.linhas} linha(s) · *${r.novas} leitura(s) nova(s)*${r.naoAchei.length ? ` · ${r.naoAchei.length} não reconhecida(s): ${r.naoAchei.join(' | ')}` : ''}.`);
         return true;
       }
       if (sub === 'importar' || sub === 'lista') {
