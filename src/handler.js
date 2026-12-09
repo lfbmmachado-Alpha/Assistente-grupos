@@ -27,7 +27,8 @@ export async function handleWebhook(body) {
     console.log('[conexão]', JSON.stringify(body.data || {}).slice(0, 200));
     return;
   }
-  if (evento !== 'messages.upsert') return;
+  // edição de mensagem: algumas versões da Evolution mandam como evento próprio
+  if (evento !== 'messages.upsert' && evento !== 'messages.edited') return;
   if (body.instance && body.instance !== config.instance) return;
 
   const itens = Array.isArray(body.data) ? body.data : [body.data];
@@ -43,6 +44,16 @@ export async function handleWebhook(body) {
 async function processar(d) {
   const msg = parseMessage(d);
   if (!msg || sentIds.has(msg.id)) return;
+
+  // Mensagem editada: só interessa no grupo de controle de leituras (a lista costuma ser editada
+  // para incluir a data da leitura). Nos condomínios a edição não gera sugestão nem ida de novo.
+  if (msg.editado) {
+    if (!msg.fromMe && msg.chatJid === (await getSetting('leituras_grupo_controle'))) {
+      const r = await registrarLista(msg.text).catch((e) => { console.error('[leituras]', e.message); return null; });
+      if (r) console.log(`[leituras] lista editada: ${r.linhas} linha(s), ${r.novas} leitura(s) nova(s)`);
+    }
+    return;
+  }
 
   const suggestionGroup = await getSetting('suggestion_group');
 

@@ -17,6 +17,12 @@ function desembrulhar(msg) {
 
 export function extrairConteudo(raw) {
   const m = desembrulhar(raw);
+  // mensagem editada no WhatsApp: chega como protocolo com o texto novo
+  const pm = m.protocolMessage;
+  if (pm?.editedMessage) {
+    const c = extrairConteudo(pm.editedMessage);
+    return c ? { ...c, editado: true, editadoId: pm.key?.id || null } : null;
+  }
   if (m.conversation) return { text: m.conversation, ctx: null };
   if (m.extendedTextMessage) return { text: m.extendedTextMessage.text || '', ctx: m.extendedTextMessage.contextInfo };
   // foto/vídeo com legenda continua marcado como mídia ("[imagem] Hall ok"): a presença no local vem da foto
@@ -69,5 +75,7 @@ export function parseMessage(d) {
     documento: conteudo.documento || null,
     base64: d.message?.base64 || null, // vem preenchido se "Webhook Base64" estiver ligado
     key,
+    editado: !!conteudo.editado, // edição de uma mensagem já enviada (texto novo completo)
+    editadoId: conteudo.editadoId || null,
   };
 }

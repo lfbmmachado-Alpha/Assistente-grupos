@@ -110,9 +110,11 @@ export function lerLinhas(texto) {
   for (const bruta of String(texto || '').split('\n')) {
     const l = bruta.replace(/[*_~]/g, ' ').replace(/^\s*[-•·]+\s*/, '').trim();
     if (!l || /^leituras?\s+m[eê]s/i.test(l)) continue;
-    const md = l.match(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/);
+    // data como 08/12, 08/12/2026, 08-12 ou 08.12
+    const md = l.match(/(?<!\d)(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?(?!\d)/);
     const mq = l.match(/\(([^)]+)\)/);
-    const nome = l.replace(/\([^)]*\)/g, ' ').replace(/(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/g, ' ').replace(/\s+/g, ' ').trim();
+    const nome = l.replace(/\([^)]*\)/g, ' ').replace(/(?<!\d)(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?(?!\d)/g, ' ')
+      .replace(/[✅✔️☑️]/gu, ' ').replace(/\s[-–—:]+(?=\s|$)/g, ' ').replace(/^[-–—:\s]+|[-–—:\s]+$/g, '').replace(/\s+/g, ' ').trim();
     if (!nome || nome.length < 2) continue;
     let data = null;
     if (md) {
