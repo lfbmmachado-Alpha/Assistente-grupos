@@ -103,3 +103,23 @@ export async function limparEditais1209() {
     '\n\nDaqui para frente, edital, convocação, comunicado ou circular mandado como imagem não conta mais como ida.');
 }
 
+// Troca de responsável pedida pelo Luiz em 09/12/2026: Valmir → Nathan, Alphaville → Leandro.
+// Muda o quadro (vistorias) e tira qualquer responsável de leitura definido à mão, para a leitura seguir o quadro.
+export async function trocarResponsaveis1209() {
+  const chave = 'troca_responsaveis_20261209';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-20T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { incluirNaCarteira } = await import('./visitas.js');
+  const { normalize } = await import('./groups.js');
+  const trocas = [['Valmir', 'Nathan'], ['Alphaville', 'Leandro']];
+  const feito = [];
+  for (const [condo, pessoa] of trocas) feito.push(`• ${condo} → *${pessoa}* (${await incluirNaCarteira(condo, pessoa) === 'trocado' ? 'trocado' : 'incluído'} no quadro)`);
+  let manual = {};
+  try { manual = JSON.parse(await getSetting('leituras_responsaveis', '{}')); } catch {}
+  for (const [condo] of trocas) delete manual[normalize(condo)];
+  await setSetting('leituras_responsaveis', JSON.stringify(manual));
+  await sendToSuggestionGroup('🔁 *Quadro atualizado:*\n' + feito.join('\n') +
+    '\n\nVale para as vistorias, as leituras, os avisos de cada um e a planilha (atualiza em até 10 minutos).');
+}
+
