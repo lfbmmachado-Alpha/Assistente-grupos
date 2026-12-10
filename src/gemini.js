@@ -294,7 +294,8 @@ export async function transcrever(base64, mimetype) {
 }
 
 // Chamada genérica que devolve JSON (usada pelo aprendizado)
-export async function gerarJSON(sistema, texto, { leve = false, tarefa = 'Outros' } = {}) {
+// pensar: a IA raciocina antes de responder (mais caro; só para a resposta resolutiva das sugestões)
+export async function gerarJSON(sistema, texto, { leve = false, tarefa = 'Outros', pensar = false } = {}) {
   const modelo = leve ? config.geminiModelLeve : config.geminiModel;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${config.geminiKey}`;
   const body = {
@@ -302,8 +303,16 @@ export async function gerarJSON(sistema, texto, { leve = false, tarefa = 'Outros
     contents: [{ role: 'user', parts: [{ text: texto }] }],
     generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 16384 },
   };
+  if (pensar) {
+    if (/^gemini-2\.5/.test(modelo)) body.generationConfig.thinkingConfig = { thinkingBudget: 2048 };
+    else if (/^gemini-3/.test(modelo)) body.generationConfig.thinkingConfig = { thinkingLevel: 'high' };
+  }
   for (let tentativa = 1; tentativa <= 3; tentativa++) {
-    const res = await chamarGemini(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, tarefa);
+    let res = await chamarGemini(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, tarefa);
+    if (res.status === 400 && body.generationConfig.thinkingConfig) { // modelo não aceitou a configuração de pensamento: manda sem
+      delete body.generationConfig.thinkingConfig;
+      res = await chamarGemini(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, tarefa);
+    }
     if (res.status === 429 || res.status >= 500) { await new Promise((r) => setTimeout(r, 3000 * tentativa)); continue; }
     if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();

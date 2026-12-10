@@ -80,6 +80,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !vistoriadores — quem está cadastrado
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
+!resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
 !apelido nome no quadro = nome do grupo — liga um condomínio do quadro ao grupo (ex.: !apelido helena perez = helena borja)
@@ -239,6 +240,25 @@ export async function handleCommand(msg, suggestionGroup) {
         `${modo === 'teste' ? '🧪 *Modo teste*' : '🚀 *Modo produção* (todos os condomínios; a lista abaixo não está em uso)'}\n\n` +
         (linhas.length ? `Condomínios em teste:\n${linhas.join('\n')}` : 'Nenhum condomínio em teste. Use !teste incluir Nome.')
       );
+      return true;
+    }
+
+    case 'resolver':
+    case 'resolutivo': {
+      // !resolver ligar|desligar — segunda leitura que tenta resolver na primeira resposta (dossiê, casos parecidos, correções)
+      const m = normalize(args[0] || '');
+      if (/^(ligar|on|sim|ativar)$/.test(m)) { await setSetting('sugestao_resolutiva', 'sim'); await reply('🧠 Sugestões resolutivas *ligadas*: cada mensagem que precisa de resposta passa por uma segunda leitura com o dossiê do condomínio, casos parecidos e as correções da equipe.'); return true; }
+      if (/^(desligar|off|nao|desativar)$/.test(m)) { await setSetting('sugestao_resolutiva', 'nao'); await reply('Sugestões resolutivas *desligadas*: volta a sugestão simples (uma leitura só, mais barata).'); return true; }
+      if (m === 'ver' || m === 'dossie') {
+        const R = await import('./resolver.js');
+        const nomeC = args.slice(1).join(' ').trim();
+        const c = (await listCondos()).find((x) => normalize(x.condo_name || '').includes(normalize(nomeC)) || x.condo_key === normalize(nomeC));
+        if (!nomeC || !c) { await reply('Use: !resolver ver Nome do condomínio'); return true; }
+        await reply(`*Dossiê — ${c.condo_name}*\n\n${(await R.dossie({ condo_key: c.condo_key })) || '(nada registrado)'}`);
+        return true;
+      }
+      const ligado = (await getSetting('sugestao_resolutiva', 'sim')) !== 'nao';
+      await reply(`🧠 Sugestões resolutivas: *${ligado ? 'ligadas' : 'desligadas'}*.\n!resolver ligar · !resolver desligar\n!resolver ver Nome — mostra o dossiê que a IA usa para o condomínio`);
       return true;
     }
 

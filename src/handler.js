@@ -5,6 +5,7 @@ import {
 } from './db.js';
 import { sentIds, fetchGroupName, getMediaBase64 } from './evolution.js';
 import { getMode, getList, sendToSuggestionGroup, truncate, isEquipe, formatarSugestao, digitos } from './util.js';
+import { resolver, resolutivoLigado } from './resolver.js';
 import { classifyGroup, unificar } from './groups.js';
 import { parseMessage } from './parse.js';
 import { analisar, transcrever } from './gemini.js';
@@ -287,6 +288,20 @@ export async function executarAnalise(chat, msgs) {
   console.log(`[análise] "${chat.name}" → ${a?.precisa_atencao ? 'AVISAR' : 'não precisa'} (${a?.categoria || '-'}, ${a?.urgencia || '-'}) ${a?.resumo || ''}`);
   if (!a?.precisa_atencao) return;
 
+  // Segunda leitura, só para o que precisa de resposta: tenta RESOLVER (dossiê do condomínio, casos parecidos, correções da equipe)
+  if (a.sugestao && (await resolutivoLigado())) {
+    try {
+      const r = await resolver({ chat, historico, novas, interno, conhecimento, primeira: a });
+      if (r) {
+        a.sugestao = r.sugestao;
+        a.acao_interna = r.acao_interna;
+        a.falta_saber = r.falta_saber;
+        if (r.nota_interna) a.nota_interna = r.nota_interna;
+        console.log(`[resolver] "${chat.name}" → dossiê ${r.usou.dossie ? 'sim' : 'não'}, ${r.usou.casos} caso(s) parecido(s), ${r.usou.correcoes} correção(ões)`);
+      }
+    } catch (e) { console.error('[resolver]', e.message); } // se falhar, fica a primeira sugestão
+  }
+
   await markPending([...ids], a.resumo || null);
   await notificar(chat, novas, a);
 }
@@ -307,13 +322,15 @@ async function notificar(chat, novas, a) {
     `${ORIGEM[chat.kind] || ''}${chat.kind === 'privado' ? ` com ${chat.name || 'contato'}` : ''} · ${a.categoria || 'outro'}\n\n` +
     `👤 *${autor}* (${hora}):\n${truncate(textos, 600)}\n\n` +
     `📝 ${a.resumo || ''}` +
+    (a.acao_interna ? `\n\n🛠️ *Para resolver:* ${a.acao_interna}` : '') +
     (a.nota_interna ? `\n\n🔎 _${a.nota_interna}_` : '') +
+    (a.falta_saber ? `\n\n❓ _Falta eu saber: ${a.falta_saber}_` : '') +
     (a.sugestao ? '\n\n💬 Sugestão na próxima mensagem 👇' : '');
 
   await sendToSuggestionGroup(cabecalho);
   if (a.sugestao) {
     const enviado = await sendToSuggestionGroup(await formatarSugestao(a.sugestao, chat.condo_key)); // separada para copiar fácil
     await registrarSugestao(enviado?.key?.id, { chat, texto: a.sugestao,
-      contexto: `${autor}: ${truncate(textos, 1500)}\nResumo: ${a.resumo || ''}${a.nota_interna ? `\nNota: ${a.nota_interna}` : ''}` }).catch(() => {});
+      contexto: `${autor}: ${truncate(textos, 1500)}\nResumo: ${a.resumo || ''}${a.nota_interna ? `\nNota: ${a.nota_interna}` : ''}${a.acao_interna ? `\nPara resolver: ${a.acao_interna}` : ''}` }).catch(() => {});
   }
 }
