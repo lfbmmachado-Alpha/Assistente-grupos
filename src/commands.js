@@ -305,6 +305,12 @@ export async function handleCommand(msg, suggestionGroup) {
     case 'respostas':
     case 'vacuo': {
       // !atendimento [dias] — quanto e quão rápido a equipe responde nos grupos
+      if (/^(rever|revisar|conferir)$/.test(normalize(args[0] || ''))) {
+        await reply('🔎 Conferindo os pedidos "sem resposta": procuro respostas gerais da equipe (sem marcar a mensagem nem citar a pessoa)…');
+        const r = await (await import('./demandas.js')).reverSemResposta();
+        await reply(`✅ ${r.conferidas} pedido(s) conferido(s) · *${r.corrigidas} já tinham resposta* e saíram do vácuo · ${r.restam} continuam sem resposta.\nVeja com !atendimento.`);
+        return true;
+      }
       const dias = Math.max(1, Math.min(90, Number(args[0]) || 30));
       const { relatorioAtendimento } = await import('./atendimento.js');
       for (const m of await relatorioAtendimento(dias)) await reply(m);

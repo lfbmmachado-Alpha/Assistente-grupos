@@ -89,8 +89,18 @@ async function condominiosNoEscopo() {
 
 // "Nathan Alpha", "Samuel - Alpha Administradora" → "Nathan", "Samuel"
 export function nomeEquipe(n) {
+  const ini = String(n || '').match(/^\s*alpha\s+(?!administradora|condom)([A-Za-zÀ-ú]+)/i); // "Alpha Atendimento" → "Atendimento"
+  if (ini) return ini[1].replace(/^\w/, (x) => x.toUpperCase());
   const t = String(n || '').replace(/[-–|·]?\s*alpha.*$/i, '').replace(/\s+(adm|administradora|condom[ií]nios?)$/i, '').trim();
   return t ? t.split(/\s+/)[0].replace(/^\w/, (x) => x.toUpperCase()) : 'Equipe';
+}
+
+// Mensagem da Alpha: número cadastrado da equipe OU nome/assinatura da Alpha (atendimento, operacional e outros
+// números que não estão cadastrados como equipe também respondem nos grupos).
+export function daAlpha(m) {
+  if (m.from_me) return true;
+  if (/\balpha\b/i.test(m.author_name || '')) return true;
+  return /alpha\s*(administradora|condom[ií]nios)\W{0,6}$/i.test(String(m.text || '').trim().slice(-90));
 }
 
 // ---------- IA: ler as mensagens novas e atualizar as fichas ----------
@@ -109,6 +119,15 @@ Recebe: as fichas de pendência ABERTAS deste condomínio e as MENSAGENS NOVAS (
              normal (manutenção, orçamento, reclamação, documento, financeiro),
              baixa (sugestão, informação, melhoria sem pressa);
    autor (nome de quem levantou), msg_ids (ids das mensagens).
+   Se, NAS MESMAS MENSAGENS NOVAS, a Alpha já respondeu a essa demanda, a ficha nasce respondida: informe status
+   ("encaminhada", "agendada" ou "concluida"), resposta_msg_id (id da mensagem da Alpha) e promessa / prazo_prometido /
+   agendado_para / conclusao, como nas atualizações. Sem resposta da Alpha nas mensagens: status "aberta".
+O QUE CONTA COMO RESPOSTA DA ALPHA (vale para fichas novas e para as abertas): QUALQUER mensagem da EQUIPE ALPHA, depois do pedido,
+   que trate do mesmo assunto — MESMO que não marque (cite) a mensagem do morador, não diga o nome dele e seja escrita para todos:
+   "Prezados moradores, o técnico do portão virá amanhã", "Pessoal, a bomba já foi religada", um comunicado sobre o assunto,
+   "estou no condomínio para verificar o portão", uma foto com legenda do serviço sendo feito, ou uma resposta curta logo em seguida
+   ao pedido ("ok, vou ver", "já estou verificando", "vou solicitar"). Na dúvida entre "é resposta a este pedido" e "não é",
+   se o assunto é o mesmo e a mensagem veio depois, É resposta. Só NÃO conta mensagem da Alpha sobre outro assunto.
 2) ATUALIZAÇÕES das fichas abertas (use o id da ficha):
    - "encaminhada": a Alpha respondeu e assumiu ("vou verificar", "já acionei o técnico", "vamos pedir orçamento"). Guarde em promessa o que foi
      dito (curto) e, se houver data/hora prometida ("retorno amanhã", "até sexta"), prazo_prometido no formato AAAA-MM-DD HH:MM.
@@ -120,7 +139,7 @@ Recebe: as fichas de pendência ABERTAS deste condomínio e as MENSAGENS NOVAS (
    Em toda atualização causada por mensagem, informe msg_id = id da mensagem que causou a mudança (a da Alpha, quando foi ela).
 Datas relativas: use a data/hora da própria mensagem como referência. Hoje é informado na entrada.
 Responda SOMENTE JSON:
-{"novas":[{"titulo":"","detalhe":"","categoria":"","urgencia":"","autor":"","msg_ids":[]}],
+{"novas":[{"titulo":"","detalhe":"","categoria":"","urgencia":"","autor":"","msg_ids":[],"status":"aberta","resposta_msg_id":"","promessa":"","prazo_prometido":"","agendado_para":"","conclusao":""}],
  "atualizacoes":[{"id":0,"status":"","msg_id":"","promessa":"","prazo_prometido":"","agendado_para":"","conclusao":"","nota":""}]}`;
 
 async function analisarCondo(c, { desde = null } = {}) {
@@ -133,7 +152,7 @@ async function analisarCondo(c, { desde = null } = {}) {
   const abertas = (await q(`SELECT * FROM demandas WHERE condo_key = $1 AND status = ANY($2) ORDER BY id`, [c.condo_key, ABERTOS])).rows;
   const entrada = `Hoje: ${fmtH(new Date())} (${diaSem(new Date())}). Condomínio: ${c.nome}.\n\n` +
     `FICHAS ABERTAS:\n${abertas.length ? abertas.map((d) => `id=${d.id} [${d.status}] aberta ${fmtH(d.aberta_em)} por ${d.autor || '?'}: ${d.titulo}${d.promessa ? ` · Alpha disse: ${d.promessa}` : ''}`).join('\n') : '(nenhuma)'}\n\n` +
-    `MENSAGENS NOVAS:\n${msgs.map((m) => `[${m.id}] ${fmtH(m.ts)} ${m.from_me ? 'EQUIPE ALPHA' : 'MORADOR/SÍNDICO'} ${m.author_name || ''}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}`;
+    `MENSAGENS NOVAS:\n${msgs.map((m) => `[${m.id}] ${fmtH(m.ts)} ${daAlpha(m) ? 'EQUIPE ALPHA' : 'MORADOR/SÍNDICO'} ${m.author_name || ''}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}`;
   const r = await gerarJSON(INSTR, entrada, { leve: true, tarefa: 'Pendências (controle)' });
   if (!r) return { novas: 0, atualizadas: 0, erro: true }; // não avança o cursor: tenta de novo na próxima
   const porId = new Map(msgs.map((m) => [m.id, m]));
@@ -146,14 +165,23 @@ async function analisarCondo(c, { desde = null } = {}) {
     // evita duplicar: mesmo título aberto no condomínio
     const dup = abertas.find((d) => normalize(d.titulo) === normalize(n.titulo));
     if (dup) continue;
-    const daEquipe = ms[0]?.from_me;
+    const daEquipe = ms[0] ? daAlpha(ms[0]) : false;
+    // a resposta da Alpha veio no mesmo lote de mensagens: a ficha já nasce respondida
+    const st = ['encaminhada', 'agendada', 'concluida'].includes(n.status) ? n.status : 'aberta';
+    let resp = porId.get(n.resposta_msg_id);
+    if (resp && (!daAlpha(resp) || new Date(resp.ts) < new Date(aberta))) resp = null;
+    const status = st !== 'aberta' && (resp || daEquipe) ? st : 'aberta';
+    const hist = [{ em: new Date(aberta).toISOString(), ev: 'aberta', txt: n.detalhe || n.titulo }];
+    if (status !== 'aberta') hist.push({ em: new Date((resp || ms[0]).ts).toISOString(), ev: status, txt: n.conclusao || n.promessa || '' });
     await q(`INSERT INTO demandas (condo_key, condo_nome, chat_jid, titulo, detalhe, categoria, urgencia, autor, aberta_em, prazo, responsavel, msg_ids, historico,
-               primeira_resposta_em, respondido_por)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+               primeira_resposta_em, respondido_por, status, promessa, agendado_para, concluida_em, conclusao)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
       [c.condo_key, c.nome, ms[0] ? c.chats[0] : c.chats[0], String(n.titulo).slice(0, 120), n.detalhe || null, n.categoria || 'outro', urg,
-        n.autor || ms[0]?.author_name || null, aberta, prazoPadrao(urg, aberta), c.responsavel, ms.map((m) => m.id),
-        JSON.stringify([{ em: new Date(aberta).toISOString(), ev: 'aberta', txt: n.detalhe || n.titulo }]),
-        daEquipe ? aberta : null, daEquipe ? nomeEquipe(ms[0].author_name) : null]);
+        n.autor || ms[0]?.author_name || null, aberta, (status !== 'aberta' && lerDataIA(n.prazo_prometido)) || prazoPadrao(urg, aberta), c.responsavel, ms.map((m) => m.id),
+        JSON.stringify(hist),
+        resp ? resp.ts : daEquipe ? aberta : null, resp ? nomeEquipe(resp.author_name) : daEquipe ? nomeEquipe(ms[0].author_name) : null,
+        status, status !== 'aberta' ? (n.promessa || null) : null, status === 'agendada' ? lerDataIA(n.agendado_para) : null,
+        status === 'concluida' ? (resp || ms[0]).ts : null, status === 'concluida' ? (n.conclusao || null) : null]);
     novas++;
   }
   for (const a of r.atualizacoes || []) {
@@ -163,7 +191,7 @@ async function analisarCondo(c, { desde = null } = {}) {
     // primeira resposta da Alpha: a mensagem indicada pela IA (se for da equipe) ou a 1ª da equipe depois da abertura
     if (!d.primeira_resposta_em && a.status !== 'cobrada') {
       let m = porId.get(a.msg_id);
-      if (!m || !m.from_me) m = msgs.find((x) => x.from_me && new Date(x.ts) >= new Date(d.aberta_em));
+      if (!m || !daAlpha(m)) m = msgs.find((x) => daAlpha(x) && new Date(x.ts) >= new Date(d.aberta_em));
       if (m) await q(`UPDATE demandas SET primeira_resposta_em = $2, respondido_por = $3 WHERE id = $1 AND primeira_resposta_em IS NULL`,
         [d.id, m.ts, nomeEquipe(m.author_name)]);
     }
@@ -187,6 +215,63 @@ async function analisarCondo(c, { desde = null } = {}) {
   }
   await setSetting(chave, new Date(msgs[msgs.length - 1].ts).toISOString());
   return { novas, atualizadas };
+}
+
+// ---------- revisão das fichas "sem resposta" ----------
+// Confere, ficha por ficha, se a Alpha respondeu de forma GERAL (sem marcar a mensagem nem citar a pessoa) depois do pedido.
+const INSTR_REVER = `Você confere se a Alpha Administradora (administradora de condomínios) JÁ RESPONDEU a pedidos feitos em grupos de WhatsApp.
+Recebe pedidos (fichas) marcados como "sem resposta" e, para cada um, as mensagens que a EQUIPE ALPHA mandou nos grupos do mesmo condomínio DEPOIS do pedido.
+Conta como resposta QUALQUER mensagem da Alpha que trate do mesmo assunto do pedido, mesmo sem marcar a mensagem do morador, sem citar o nome dele e
+escrita para todos ("Prezados moradores, o técnico virá amanhã", "a bomba já foi religada", comunicado sobre o assunto, "estou no condomínio para
+verificar o portão", legenda de foto do serviço) ou uma resposta curta logo depois do pedido ("ok, vou ver", "já estou verificando").
+Se o assunto é o mesmo, É resposta. Não conta: mensagem sobre outro assunto, bom-dia, aviso de vistoria que não toca no problema.
+Para cada ficha respondida devolva: id, msg_id (a PRIMEIRA mensagem da Alpha que responde), status
+("encaminhada" = assumiu/vai verificar · "agendada" = marcou data · "concluida" = informou que resolveu), promessa (o que a Alpha disse, curto),
+agendado_para (AAAA-MM-DD HH:MM, se houver) e conclusao (se concluída). Fichas sem resposta: não inclua.
+Responda SOMENTE JSON: {"respondidas":[{"id":0,"msg_id":"","status":"","promessa":"","agendado_para":"","conclusao":""}]}`;
+
+export async function reverSemResposta({ dias = 45 } = {}) {
+  const fichas = (await q(`SELECT * FROM demandas WHERE status = ANY($1) AND primeira_resposta_em IS NULL AND aberta_em > now() - ($2 || ' days')::interval ORDER BY condo_key, aberta_em`,
+    [ABERTOS, String(dias)])).rows;
+  const porCondo = new Map();
+  for (const f of fichas) porCondo.set(f.condo_key, [...(porCondo.get(f.condo_key) || []), f]);
+  let conferidas = 0, corrigidas = 0;
+  for (const [condoKey, lista] of porCondo) {
+    try {
+      const chats = (await q(`SELECT jid FROM chats WHERE condo_key = $1 AND kind IN ('moradores','sindico','conselho')`, [condoKey])).rows.map((r) => r.jid);
+      if (!chats.length) continue;
+      const inicio = lista[0].aberta_em;
+      const todas = (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE chat_jid = ANY($1) AND ts >= $2 ORDER BY ts LIMIT 6000`, [chats, inicio])).rows
+        .filter((m) => (m.text || '').trim() && daAlpha(m));
+      const blocos = [], porId = new Map();
+      for (const f of lista) {
+        conferidas++;
+        const depois = todas.filter((m) => new Date(m.ts) >= new Date(f.aberta_em)).slice(0, 25);
+        if (!depois.length) continue; // a Alpha não escreveu nada depois: segue sem resposta
+        depois.forEach((m) => porId.set(m.id, m));
+        blocos.push(`FICHA id=${f.id} — pedido de ${f.autor || 'morador'} em ${fmtH(f.aberta_em)}: ${f.titulo}${f.detalhe ? ` (${f.detalhe})` : ''}\n` +
+          `MENSAGENS DA ALPHA DEPOIS DO PEDIDO:\n${depois.map((m) => `[${m.id}] ${fmtH(m.ts)} ${m.author_name || ''}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 300)}`).join('\n')}`);
+      }
+      for (let i = 0; i < blocos.length; i += 8) {
+        const r = await gerarJSON(INSTR_REVER, `Condomínio: ${lista[0].condo_nome}\n\n${blocos.slice(i, i + 8).join('\n\n')}`, { leve: true, tarefa: 'Pendências (revisão das sem resposta)' });
+        for (const x of r?.respondidas || []) {
+          const f = lista.find((y) => y.id === Number(x.id));
+          const m = porId.get(x.msg_id);
+          if (!f || !m || new Date(m.ts) < new Date(f.aberta_em)) continue;
+          const st = ['encaminhada', 'agendada', 'concluida'].includes(x.status) ? x.status : 'encaminhada';
+          const hist = [...(f.historico || []), { em: new Date(m.ts).toISOString(), ev: st, txt: x.conclusao || x.promessa || 'resposta geral no grupo' }];
+          await q(`UPDATE demandas SET primeira_resposta_em = $2, respondido_por = $3, status = $4, promessa = COALESCE($5, promessa),
+                     agendado_para = COALESCE($6, agendado_para), concluida_em = $7, conclusao = COALESCE($8, conclusao), historico = $9, atualizado_em = now()
+                   WHERE id = $1 AND primeira_resposta_em IS NULL`,
+            [f.id, m.ts, nomeEquipe(m.author_name), st, x.promessa || null, st === 'agendada' ? lerDataIA(x.agendado_para) : null,
+              st === 'concluida' ? m.ts : null, st === 'concluida' ? (x.conclusao || null) : null, JSON.stringify(hist)]);
+          corrigidas++;
+        }
+      }
+    } catch (e) { console.error(`[pendências revisão] ${condoKey}:`, e.message); }
+  }
+  if (conferidas) console.log(`[pendências] revisão das sem resposta: ${conferidas} conferida(s), ${corrigidas} já tinham resposta`);
+  return { conferidas, corrigidas, restam: conferidas - corrigidas };
 }
 
 export async function analisarPendencias({ desde = null } = {}) {

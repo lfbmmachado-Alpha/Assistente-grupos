@@ -112,6 +112,7 @@ export async function rodarAnaliseSemanal() {
   const k = `atend_${x.toISOString().slice(0, 10)}`;
   if (await getSetting(k)) return;
   await setSetting(k, '1');
+  try { await (await import('./demandas.js')).reverSemResposta(); } catch (e) { console.error('[atendimento]', e.message); }
   for (const m of await relatorioAtendimento(7)) await sendToSuggestionGroup(m);
 }
 

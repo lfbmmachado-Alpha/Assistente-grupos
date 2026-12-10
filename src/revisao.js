@@ -123,3 +123,17 @@ export async function trocarResponsaveis1209() {
     '\n\nVale para as vistorias, as leituras, os avisos de cada um e a planilha (atualiza em até 10 minutos).');
 }
 
+// Revisão pontual (pedida pelo Luiz em 09/12/2026): muitos pedidos estavam como "sem resposta" porque a equipe respondeu
+// de forma geral, sem marcar a mensagem nem citar a pessoa. Confere todos uma vez depois do deploy e avisa o resultado.
+export async function reverVacuo1209() {
+  const chave = 'rever_vacuo_20261209';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-16T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { reverSemResposta } = await import('./demandas.js');
+  const r = await reverSemResposta();
+  await sendToSuggestionGroup(`🔎 *Pedidos "sem resposta" conferidos:* ${r.conferidas}\n` +
+    `• *${r.corrigidas}* já tinham resposta da equipe (resposta geral, sem marcar a mensagem ou citar a pessoa) e saíram do vácuo\n` +
+    `• ${r.restam} continuam sem nenhuma resposta\n\nVeja como ficou com *!atendimento*. Para conferir de novo quando quiser: *!atendimento rever*.`);
+}
+
