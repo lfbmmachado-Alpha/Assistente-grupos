@@ -63,6 +63,9 @@ export async function dadosOperacionais(pergunta = '') {
   for (const p of ps) {
     const r = resumo(vis.filter((v) => ref(v) >= p.ini && ref(v) < p.fim));
     if (!r.size) { partes.push(`- ${p.nome}: nenhuma ida registrada`); continue; }
+    // totais já somados aqui: a IA não deve somar de cabeça (errava o total da semana)
+    const tv = [...r.values()].reduce((t, x) => t + x.vistorias, 0), te = [...r.values()].reduce((t, x) => t + x.extras, 0);
+    partes.push(`- ${p.nome}: TOTAL DA EQUIPE = ${tv} vistoria(s) da semana + ${te} ida(s) extra(s) = ${tv + te} idas (use estes totais, não some de novo)`);
     partes.push(`- ${p.nome}:\n` + [...r.entries()].sort((a, b) => (b[1].vistorias + b[1].extras) - (a[1].vistorias + a[1].extras)).map(([n, x]) => {
       const jornada = [...x.dias.values()].reduce((t, j) => t + Math.max(0, (new Date(j.fim) - new Date(j.ini)) / 60000), 0);
       return `  ${n}: ${x.vistorias} vistoria(s) da semana + ${x.extras} ida(s) extra(s) = ${x.vistorias + x.extras} idas em ${x.condos.size} condomínio(s); ` +
