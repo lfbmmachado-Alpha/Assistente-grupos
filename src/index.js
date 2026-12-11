@@ -9,7 +9,7 @@ import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js
 import { initSugestoes } from './sugestoes.js';
 import { rodarAnaliseSemanal } from './atendimento.js';
 import { rodarDiario } from './diario.js';
-import { revisaoPontual, correcaoLeituras1209, limparEditais1209, trocarResponsaveis1209, reverVacuo1209 } from './revisao.js';
+import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, trocarResponsaveis1209, reverVacuo1209 } from './revisao.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -121,6 +121,7 @@ setInterval(() => rodarAnaliseSemanal().catch((e) => console.error('[atendimento
 setTimeout(() => revisaoPontual().catch((e) => console.error('[revisão]', e.message)), 3 * 60 * 1000);
 setTimeout(() => correcaoLeituras1209().catch((e) => console.error('[leituras correção]', e.message)), 2 * 60 * 1000);
 setTimeout(() => limparEditais1209().catch((e) => console.error('[editais]', e.message)), 150 * 1000);
+setTimeout(() => limpeza1211().catch((e) => console.error('[limpeza1211]', e.message)), 200 * 1000);
 setTimeout(() => trocarResponsaveis1209().catch((e) => console.error('[quadro]', e.message)), 100 * 1000);
 setTimeout(() => reverVacuo1209().catch((e) => console.error('[vácuo]', e.message)), 4 * 60 * 1000);
 

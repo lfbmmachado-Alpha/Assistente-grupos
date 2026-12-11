@@ -137,3 +137,30 @@ export async function reverVacuo1209() {
     `• ${r.restam} continuam sem nenhuma resposta\n\nVeja como ficou com *!atendimento*. Para conferir de novo quando quiser: *!atendimento rever*.`);
 }
 
+
+// 11/12/2026: (1) o edital de Lília e Regina de 07/12 ficou porque o texto do edital tem "no local" e a regra antiga
+// lia isso como presença; (2) Ludmila (Ipê Amarelo) não é da Alpha. Roda uma vez depois do deploy.
+export async function limpeza1211() {
+  const chave = 'limpeza_20261211';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-16T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { pool } = await import('./db.js');
+  const { ehDocumento, dataCurta, hora, diaBR, ajustarOrdinarias } = await import('./visitas.js');
+  const vis = (await pool.query(`SELECT * FROM visitas WHERE motivo = 'fotos no grupo' AND entrada > now() - interval '14 days' ORDER BY entrada`)).rows
+    .filter((v) => ehDocumento(v.entrada_txt));
+  let desc = [];
+  try { desc = JSON.parse(await getSetting('visitas_descartadas', '[]')); } catch {}
+  for (const v of vis) {
+    await pool.query('DELETE FROM visitas WHERE id = $1', [v.id]);
+    const k = `${v.condo_key}|${diaBR(v.entrada)}`;
+    if (!desc.includes(k)) desc.push(k);
+  }
+  await setSetting('visitas_descartadas', JSON.stringify(desc.slice(-500)));
+  const { marcarNaoEquipe } = await import('./util.js');
+  const lud = await marcarNaoEquipe('Ludmila');
+  await ajustarOrdinarias();
+  await sendToSuggestionGroup(`🧹 *Limpeza das vistorias*\n` +
+    (vis.length ? `Edital mandado como imagem, que não é visita (apaguei ${vis.length}):\n${vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador})`).join('\n')}\n\n` : 'Nenhum edital sobrando.\n\n') +
+    `Ludmila não é da Alpha: ${lud?.apagadas?.length ? `apaguei ${lud.apagadas.length} ida(s) (${lud.apagadas.map((x) => x.condo_nome).join(', ')}) e ` : ''}ela não conta mais como equipe.`);
+}

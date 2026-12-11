@@ -17,7 +17,7 @@ import {
   aprender, fatosDo, adicionarFato, removerFato, docsDo, salvarDocumento, removerDocumento, listarDocumentos, contarExemplos,
 } from './knowledge.js';
 import { classifyGroup, normalize, unificar } from './groups.js';
-import { getMode, getList, sendToSuggestionGroup, truncate, registrarAdmin, getAssinaturas } from './util.js';
+import { getMode, getList, sendToSuggestionGroup, truncate, registrarAdmin, getAssinaturas, marcarNaoEquipe } from './util.js';
 
 const ICONES = { moradores: '👥', sindico: '🧑‍💼', conselho: '📊' };
 
@@ -80,7 +80,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !vistoriadores — quem está cadastrado
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
-!resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
+!naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
 !apelido nome no quadro = nome do grupo — liga um condomínio do quadro ao grupo (ex.: !apelido helena perez = helena borja)
@@ -240,6 +240,18 @@ export async function handleCommand(msg, suggestionGroup) {
         `${modo === 'teste' ? '🧪 *Modo teste*' : '🚀 *Modo produção* (todos os condomínios; a lista abaixo não está em uso)'}\n\n` +
         (linhas.length ? `Condomínios em teste:\n${linhas.join('\n')}` : 'Nenhum condomínio em teste. Use !teste incluir Nome.')
       );
+      return true;
+    }
+
+    case 'naoequipe': {
+      // !naoequipe Nome — essa pessoa NÃO é da Alpha: nada dela conta como ida/vistoria e as idas já lançadas são apagadas
+      const nome = args.join(' ').trim();
+      if (!nome) { await reply('Use: !naoequipe Nome (como aparece no WhatsApp). Ex.: !naoequipe Ludmila\nEla deixa de contar como equipe e as idas dela são apagadas.'); return true; }
+      const r = await marcarNaoEquipe(nome);
+      if (!r) { await reply('Nome curto demais.'); return true; }
+      await reply(`✅ *${nome}* não conta mais como equipe da Alpha (${r.ids} número(s) bloqueado(s)).\n` +
+        (r.apagadas.length ? `🗑️ Apaguei ${r.apagadas.length} ida(s): ${r.apagadas.map((x) => x.condo_nome).join(', ')}.` : 'Não havia idas lançadas em nome dela.') +
+        (r.ids ? '' : '\n⚠️ Não achei mensagens dela guardadas, então não consegui bloquear o número; me diga o telefone.'));
       return true;
     }
 

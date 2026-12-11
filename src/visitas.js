@@ -165,7 +165,8 @@ export function ehDocumento(texto) {
   if (!m) return false;
   const legenda = t.slice(m[0].length);
   if (!DOCUMENTO.test(legenda)) return false;
-  return !temPresenca(legenda) && !/(a)?fixad[oa]|entreg(ue|amos|ei)|deixad[oa] n[oa]/i.test(legenda);
+  // edital traz "no local", "salão" etc. no texto da assembleia: só vale como visita se a PESSOA diz que esteve lá ou que afixou/entregou
+  return !/\b(cheguei|chegamos|estou (n[oa]|aqui)|estamos (n[oa]|aqui)|estive|estivemos|passei|fiz a|realizei|vistoria (realizada|feita))\b|(a)?fixad[oa]|entreg(ue|amos|ei)|deixad[oa] n[oa]/i.test(legenda);
 }
 export function temPresenca(texto) {
   const t = String(texto || '');
