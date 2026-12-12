@@ -134,6 +134,12 @@ async function processar(d) {
     return;
   }
 
+  // Grupo de TESTE da resposta direta (!direto teste Nome): quem é da equipe escreve ali fazendo papel de morador,
+  // então as mensagens deles são tratadas como de morador (e não contam como vistoria nem como resposta da Alpha).
+  const grupoTeste = msg.isGroup && chat.kind === 'moradores' && !!chat.condo_key && !msg.fromMe && !msg.text.startsWith('!') &&
+    (await getList('direto_teste')).includes(chat.condo_key);
+  if (grupoTeste) msg.equipe = false;
+
   // Condomínio da conversa
   let condoKey = chat.condo_key;
   if (chat.kind === 'privado' && !condoKey) {
@@ -145,10 +151,10 @@ async function processar(d) {
       Object.assign(chat, { condo_key: condoKey, condo_name: ref?.condo_name || chat.condo_name });
     }
   }
-  const ok = await permitido(chat, condoKey);
+  const ok = grupoTeste || (await permitido(chat, condoKey));
   // Controle de vistorias: mensagens da equipe em QUALQUER grupo de condomínio (independe do modo teste)
   // equipe reconhecida, ou nome do WhatsApp igual ao de um vistoriador do quadro (a IA confirma pelo conteúdo)
-  const ehVisita = msg.isGroup && !msg.fromMe && !!condoKey && chat.kind !== 'outro' &&
+  const ehVisita = !grupoTeste && msg.isGroup && !msg.fromMe && !!condoKey && chat.kind !== 'outro' &&
     (msg.equipe || AVISO_VISITA.test(msg.text) || !!(await vistoriadorPeloNome(msg.authorName)));
   console.log(`[recebida] ${chat.kind} "${chat.name || msg.chatJid}" condo=${condoKey || '-'} equipe=${msg.equipe} ${ok ? 'MONITORADO' : ehVisita ? 'só vistoria' : 'ignorado'}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
   // Grupos de condomínio (mesmo fora do teste) sempre têm as mensagens guardadas: a conferência de vistorias precisa delas

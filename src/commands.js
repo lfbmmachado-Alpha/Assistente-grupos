@@ -303,6 +303,19 @@ export async function handleCommand(msg, suggestionGroup) {
       if (sub === 'parar') { await setSetting('resposta_direta_pausa', 'sim'); await reply('⏸️ Resposta direta *parada em todos os grupos*. Volto a só sugerir aqui. Para retomar: !direto voltar'); return true; }
       if (sub === 'voltar') { await setSetting('resposta_direta_pausa', 'nao'); await reply('▶️ Resposta direta retomada nos condomínios ligados.'); return true; }
       if (sub === 'assinatura' && nomeC) { await setSetting('direto_assinatura', nomeC); await reply(`Assinatura das respostas diretas: "${nomeC}" + Alpha Administradora.`); return true; }
+      if (sub === 'teste') {
+        // !direto teste Nome — grupo de teste: a equipe escreve como se fosse morador (liga/desliga)
+        const c = nomeC && (await listCondos()).find((x) => normalize(x.condo_name || '').includes(normalize(nomeC)));
+        if (!c) { await reply(`Não achei o condomínio "${nomeC}". Ele precisa já estar identificado (veja se eu perguntei aqui de qual condomínio é o grupo).`); return true; }
+        const l = await getList('direto_teste');
+        const on = !l.includes(c.condo_key);
+        await setSetting('direto_teste', JSON.stringify(on ? [...l, c.condo_key] : l.filter((k) => k !== c.condo_key)));
+        if (on) { await D.ligarDireto(c.condo_key, true); try { const { liberar } = await import('./estudo.js'); await liberar(c.condo_key); } catch {} }
+        await reply(on
+          ? `🧪 *${c.condo_name} é grupo de TESTE.* Resposta direta ligada, estudo liberado, e as mensagens da equipe nesse grupo são tratadas como de morador (não contam como vistoria nem como resposta da Alpha).\nEscreva lá como um morador escreveria; respondo em cerca de 2 minutos.\nSair do teste: !direto teste ${c.condo_name}`
+          : `${c.condo_name} deixou de ser grupo de teste (a resposta direta continua ligada; para desligar: !direto desligar ${c.condo_name}).`);
+        return true;
+      }
       if (sub === 'ligar' || sub === 'desligar') {
         const c = nomeC && (await listCondos()).find((x) => normalize(x.condo_name || '') === normalize(nomeC)) ||
           (nomeC && (await listCondos()).filter((x) => normalize(x.condo_name || '').includes(normalize(nomeC))));
@@ -317,7 +330,7 @@ export async function handleCommand(msg, suggestionGroup) {
       const l = await D.condosDiretos();
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
-      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto parar · !direto voltar · !direto assinatura Texto`);
+      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto parar · !direto voltar · !direto assinatura Texto`);
       return true;
     }
 
