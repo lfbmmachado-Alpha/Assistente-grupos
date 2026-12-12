@@ -172,7 +172,7 @@ Responda SOMENTE JSON:
 (1) cada fato da resposta está no material (nada suposto) ou é orientação geral marcada como tal; (2) não promete prazo, visita, serviço, valor nem decisão
 que dependa da equipe, do síndico ou de terceiros — pedir informação, pedir que outro morador teste, orientar um passo simples, informar o que já consta e
 dizer que o caso foi registrado e encaminhado ao responsável PODE; (3) não é conflito entre moradores, reclamação contra a Alpha/síndico/funcionário, cobrança,
-inadimplência, multa, assunto jurídico, de segurança ou de saúde; (4) a mensagem era mesmo para a administradora (não conversa entre moradores);
+inadimplência, multa, assunto jurídico, de segurança ou de saúde; (4) é relato, pedido ou pergunta sobre o condomínio — vale mesmo quando dirigido ao grupo ("pessoal, o portão travou", "gente, alguém sabe…"), pois no grupo quem atende é a administradora; só não vale conversa pessoal entre moradores;
 (5) você não ficou em dúvida sobre o que a pessoa quer. Na dúvida, false.`;
 
 function linha(m) {
