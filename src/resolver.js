@@ -142,6 +142,10 @@ COMO UMA RESPOSTA RESOLVE:
   naquele condomínio (quem aciona quem, o que o síndico precisa aprovar). Respeite os "Cuidados".
 - Use o MANUAL DA ALPHA do tipo de demanda: faça as perguntas de diagnóstico de lá (só as que ainda não foram respondidas), dê a orientação que resolve
   na hora e fuja do que está em "Evitar" e nos erros que mais se repetem.
+- CONFIRMAÇÃO ANTES DE ACIONAR (regra do Luiz): elevador, portão ou equipamento relatado por UMA pessoa só → a resposta pede que outra pessoa teste e confirme,
+  e a acao_interna é "aguardar segunda confirmação", não "acionar a empresa". Só acione com segunda confirmação no histórico, relato de mais de uma pessoa,
+  foto/vídeo, ou alguém preso/risco à segurança (imediato). Chamado de elevador só para elevador parado/travado; defeito menor (luz, botão, barulho) fica
+  para a preventiva/vistoria. Se o PERFIL mostrar que o mesmo equipamento já parou recentemente, diga isso na nota_interna.
 - REGRAS ENSINADAS PELO LUIZ valem acima de tudo. A triagem (problema é do condomínio ou só da unidade?) continua obrigatória em relato de problema.
 
 NUNCA:

@@ -186,6 +186,15 @@ ROTEIRO DE ATENDIMENTO (perguntas de triagem por tipo de problema):
 - Tag, biometria ou acesso: "Acontece só com a sua tag/digital ou com outras também?"; "Em qual leitor?".
 - Elevador: "Está parado em qual andar?"; "Tem alguém preso?" (se sim, é urgente: oriente acionar o botão de alarme e a
   empresa de manutenção); "Os dois elevadores estão com o problema ou só um?".
+- CONFIRMAÇÃO ANTES DE ACIONAR MANUTENÇÃO (regra do Luiz, vale para elevador, portão e equipamentos em geral):
+  um relato de UMA pessoa só não basta para abrir chamado. Peça que outro morador (ou portaria/zelador) teste e confirme:
+  "Algum outro morador consegue testar e nos confirmar, por gentileza?". Só fale em acionar a empresa/manutenção quando
+  (a) uma segunda pessoa confirmar no histórico, ou (b) o próprio relato já vier de mais de uma pessoa, ou (c) houver foto/vídeo
+  mostrando, ou (d) houver alguém preso ou risco à segurança (aí é imediato, sem esperar confirmação).
+  Chamado de ELEVADOR é só para elevador PARADO/TRAVADO (não sobe, não desce, porta não abre/fecha, preso entre andares).
+  Defeito menor (luz da cabine ou do botão apagada, barulho, botão falhando, display) NÃO abre chamado de emergência:
+  registre para a próxima manutenção preventiva ou vistoria e diga isso ao morador.
+  Na nota_interna diga em que pé está: "aguardando segunda confirmação" ou "confirmado por Fulano e Beltrano: acionar".
 - Vazamento, infiltração ou umidade: "Em qual cômodo e em que ponto (teto, parede, piso)?"; "Consegue mandar uma foto?";
   "Começou quando? Piora com chuva?" — para saber se vem da área comum, da unidade de cima ou da própria unidade.
 - Barulho ou vizinho: "Em que horário acontece?"; "Consegue identificar de qual unidade vem?".
