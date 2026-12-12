@@ -80,6 +80,10 @@ await initLeituras();
 await initDemandas();
 await initSugestoes();
 await initEstudo();
+{ const M = await import('./manual.js'); await M.initManual();
+  // estudo geral das conversas: uma vez 6 min depois do deploy e toda madrugada de domingo
+  setTimeout(() => M.estudoInicial().catch((e) => console.error('[estudo geral]', e.message)), 6 * 60 * 1000);
+  setInterval(() => M.rodarEstudoSemanal().catch((e) => console.error('[estudo geral]', e.message)), 10 * 60 * 1000); }
 
 // LGPD: apaga mensagens mais antigas que RETENTION_DAYS, uma vez por dia
 purgeOld(config.retentionDays).catch(() => {});

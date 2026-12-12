@@ -136,6 +136,12 @@ COMO UMA RESPOSTA RESOLVE:
 - Diga o que a Alpha vai fazer e quem (o responsável do dossiê), sem prometer dia e hora que não estejam no material.
 - Conhecimento geral de condomínio pode e deve ser usado (o que costuma ser responsabilidade da unidade × do condomínio, o que a lei diz, como funciona
   um portão, um elevador, uma bomba). Deixe claro quando for regra geral ("em regra…") e não um fato deste condomínio.
+- RESPOSTA GENÉRICA É ERRO. Antes de devolver, confira: a resposta cita algo que só vale para ESTE caso (o equipamento, o local, a data, quem vai,
+  o que já foi feito, o que consta no PERFIL)? Se ela pudesse ser enviada igual a qualquer morador de qualquer prédio, reescreva.
+- Use o PERFIL DO CONDOMÍNIO: se o problema é um dos que se repetem ali, diga o que já foi feito e o que muda desta vez; siga o caminho que funciona
+  naquele condomínio (quem aciona quem, o que o síndico precisa aprovar). Respeite os "Cuidados".
+- Use o MANUAL DA ALPHA do tipo de demanda: faça as perguntas de diagnóstico de lá (só as que ainda não foram respondidas), dê a orientação que resolve
+  na hora e fuja do que está em "Evitar" e nos erros que mais se repetem.
 - REGRAS ENSINADAS PELO LUIZ valem acima de tudo. A triagem (problema é do condomínio ou só da unidade?) continua obrigatória em relato de problema.
 
 NUNCA:
@@ -181,6 +187,8 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
   ];
   if (regras.length) partes.push(`\nREGRAS ENSINADAS PELO LUIZ (siga sempre):\n${regras.map((r) => `- ${r}`).join('\n')}`);
   partes.push(`\nDOSSIÊ DO CONDOMÍNIO:\n${dos || '(nada registrado)'}`);
+  if (conhecimento.perfil) partes.push(`\nPERFIL DO CONDOMÍNIO (estudo de todas as conversas, inclusive grupos internos: em grupo de moradores não revele o que for interno):\n${conhecimento.perfil}`);
+  if (conhecimento.manual) partes.push(`\nMANUAL DA ALPHA PARA ESTE TIPO DE DEMANDA (casos reais da equipe em todos os condomínios):\n${conhecimento.manual}`);
   if (fatos.length) partes.push(`\nBASE DE CONHECIMENTO DO CONDOMÍNIO:\n${fatos.map((f) => `- ${f.fato}`).join('\n')}`);
   const sobreRegra = /(regiment|conven[cç][aã]o|regra|norma|pode|proib|permit|multa|advert[eê]ncia|hor[aá]rio|sil[eê]ncio|barulho|obra|reforma|mudan[cç]a|animal|pet|cachorro|piscina|sal[aã]o|churrasq|academia|vaga|garagem|estacion|assembleia|qu[oó]rum|taxa|rateio|fundo|artigo|art\.)/i.test(textoNovo);
   if (docs.length && sobreRegra) {

@@ -226,6 +226,8 @@ export async function analisar({ chat, historico, novas, interno, conhecimento =
   if (regras.length) {
     partes.push(`\nREGRAS ENSINADAS PELO LUIZ (siga sempre):\n${regras.map((r) => `- ${r}`).join('\n')}`);
   }
+  if (conhecimento.perfil) partes.push(`\nPERFIL DO CONDOMÍNIO (tirado do estudo de todas as conversas; use para ser específico, sem revelar o que for interno):\n${conhecimento.perfil}`);
+  if (conhecimento.manual) partes.push(`\nMANUAL DA ALPHA PARA ESTE TIPO DE DEMANDA (tirado de casos reais da equipe; siga, abaixo apenas das regras do Luiz):\n${conhecimento.manual}`);
   if (fatos.length) {
     partes.push(`\nBASE DE CONHECIMENTO DO CONDOMÍNIO (aprendida das conversas):\n${fatos.map((f) => `- ${f.fato}`).join('\n')}`);
   }

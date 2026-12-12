@@ -80,6 +80,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !vistoriadores — quem está cadastrado
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
+!estudar [Nome] — lê todas as conversas e refaz perfis e manual · !perfil Nome · !manual [tipo] · !achados [Nome]
 !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -240,6 +241,55 @@ export async function handleCommand(msg, suggestionGroup) {
         `${modo === 'teste' ? '🧪 *Modo teste*' : '🚀 *Modo produção* (todos os condomínios; a lista abaixo não está em uso)'}\n\n` +
         (linhas.length ? `Condomínios em teste:\n${linhas.join('\n')}` : 'Nenhum condomínio em teste. Use !teste incluir Nome.')
       );
+      return true;
+    }
+
+    case 'estudar': {
+      // !estudar [Nome] — lê todas as conversas guardadas (moradores e equipe) e refaz perfis e manual
+      const M = await import('./manual.js');
+      if (M.estudando()) { await reply('🧠 O estudo geral já está rodando. Aviso aqui quando terminar.'); return true; }
+      const nomeC = args.join(' ').trim();
+      let apenas = null;
+      if (nomeC) {
+        const c = (await listCondos()).find((x) => normalize(x.condo_name || '').includes(normalize(nomeC)));
+        if (!c) { await reply(`Não achei o condomínio "${nomeC}".`); return true; }
+        apenas = [c.condo_key];
+      }
+      await reply(`🧠 Lendo ${apenas ? `as conversas de ${nomeC}` : 'todas as conversas de todos os condomínios'}. ${apenas ? 'Leva 1 a 2 minutos.' : 'Pode levar mais de uma hora.'} Aviso aqui quando terminar.`);
+      M.estudarTudo({ forcar: true, apenas }).then((r) => { if (!r.condos) sendToSuggestionGroup('🧠 Estudo geral: nada para ler (poucas mensagens guardadas).'); })
+        .catch((e) => sendToSuggestionGroup(`⚠️ Estudo geral parou: ${e.message}`));
+      return true;
+    }
+    case 'perfil': {
+      const nomeC = args.join(' ').trim();
+      const c = nomeC && (await listCondos()).find((x) => normalize(x.condo_name || '').includes(normalize(nomeC)));
+      if (!c) { await reply('Use: !perfil Nome do condomínio'); return true; }
+      const p = (await pool.query(`SELECT * FROM perfis WHERE condo_key = $1`, [c.condo_key])).rows[0];
+      await reply(p?.texto ? `*Perfil — ${c.condo_name}* (${p.msgs} mensagens lidas)\n\n${p.texto}` : `Ainda não estudei ${c.condo_name}. Mande: !estudar ${c.condo_name}`);
+      return true;
+    }
+    case 'achados': {
+      const nomeC = args.join(' ').trim();
+      const c = nomeC && (await listCondos()).find((x) => normalize(x.condo_name || '').includes(normalize(nomeC)));
+      const rows = (await pool.query(`SELECT a.*, ch.condo_name FROM achados a LEFT JOIN (SELECT DISTINCT condo_key, condo_name FROM chats) ch ON ch.condo_key = a.condo_key
+                                      WHERE ($1::text IS NULL OR a.condo_key = $1) ORDER BY a.id DESC LIMIT 40`, [c ? c.condo_key : null])).rows;
+      if (!rows.length) { await reply('Nenhum achado registrado. Mande !estudar para rodar o estudo.'); return true; }
+      const f = (cl) => rows.filter((r) => r.classe === cl).map((r) => `• ${c ? '' : `${r.condo_name || r.condo_key}: `}${r.texto}`).join('\n') || '(nada)';
+      await reply(`*Falhas de atendimento*\n${f('falha')}\n\n*Informação que falta cadastrar*\n${f('lacuna')}`);
+      return true;
+    }
+    case 'manual': {
+      const M = await import('./manual.js');
+      const a0 = normalize(args[0] || '');
+      if (a0 === 'tom' && /(ligar|desligar)/.test(normalize(args[1] || ''))) {
+        const on = normalize(args[1]) === 'ligar';
+        await setSetting('tom_referencia_ligado', on ? 'sim' : 'nao');
+        await reply(`Tom de referência nas sugestões: *${on ? 'ligado' : 'desligado'}*.`);
+        return true;
+      }
+      if (a0 === 'referencia' && args[1]) { await setSetting('tom_referencia', args[1]); await reply(`Referência de tom: *${args[1]}*. Vale a partir do próximo estudo (!estudar).`); return true; }
+      if (/^(ligar|desligar)$/.test(a0)) { await setSetting('estudo_geral', a0 === 'ligar' ? 'sim' : 'nao'); await reply(`Perfil e manual nas sugestões: *${a0 === 'ligar' ? 'ligados' : 'desligados'}*.`); return true; }
+      await reply(await M.textoManual(args.join(' ')));
       return true;
     }
 

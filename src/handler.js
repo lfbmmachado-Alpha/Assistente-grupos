@@ -284,6 +284,11 @@ export async function executarAnalise(chat, msgs) {
   const conhecimento = chat.condo_key
     ? { fatos: await fatosDo(chat.condo_key), docs: await docsDo(chat.condo_key), exemplos: await exemplosPara(chat.condo_key), regras }
     : { regras };
+  // estudo geral das conversas: perfil do condomínio + manual da Alpha para o tipo de demanda
+  try {
+    const { contextoEstudo } = await import('./manual.js');
+    Object.assign(conhecimento, await contextoEstudo(chat.condo_key, novas.map((m) => m.text).join('\n')));
+  } catch (e) { console.error('[estudo geral]', e.message); }
   const a = await analisar({ chat, historico, novas, interno, conhecimento });
   console.log(`[análise] "${chat.name}" → ${a?.precisa_atencao ? 'AVISAR' : 'não precisa'} (${a?.categoria || '-'}, ${a?.urgencia || '-'}) ${a?.resumo || ''}`);
   if (!a?.precisa_atencao) return;
