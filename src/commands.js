@@ -80,7 +80,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !vistoriadores — quem está cadastrado
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
-!estudar [Nome] — lê todas as conversas e refaz perfis e manual · !perfil Nome · !manual [tipo] · !achados [Nome]
+!estudar — lê as mensagens novas agora · !estudar Nome ou !estudar tudo — relê do zero · !perfil Nome · !manual [tipo] · !achados [Nome]
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -248,15 +248,16 @@ export async function handleCommand(msg, suggestionGroup) {
       // !estudar [Nome] — lê todas as conversas guardadas (moradores e equipe) e refaz perfis e manual
       const M = await import('./manual.js');
       if (M.estudando()) { await reply('🧠 O estudo geral já está rodando. Aviso aqui quando terminar.'); return true; }
-      const nomeC = args.join(' ').trim();
+      const doZero = /^(tudo|do zero|refazer)$/.test(normalize(args.join(' ')));
+      const nomeC = doZero ? '' : args.join(' ').trim();
       let apenas = null;
       if (nomeC) {
         const c = (await listCondos()).find((x) => normalize(x.condo_name || '').includes(normalize(nomeC)));
         if (!c) { await reply(`Não achei o condomínio "${nomeC}".`); return true; }
         apenas = [c.condo_key];
       }
-      await reply(`🧠 Lendo ${apenas ? `as conversas de ${nomeC}` : 'todas as conversas de todos os condomínios'}. ${apenas ? 'Leva 1 a 2 minutos.' : 'Pode levar mais de uma hora.'} Aviso aqui quando terminar.`);
-      M.estudarTudo({ forcar: true, apenas }).then((r) => { if (!r.condos) sendToSuggestionGroup('🧠 Estudo geral: nada para ler (poucas mensagens guardadas).'); })
+      await reply(`🧠 Lendo ${apenas ? `todas as conversas de ${nomeC}` : doZero ? 'todas as conversas de todos os condomínios, do zero' : 'as mensagens novas de todos os condomínios'}. ${apenas ? 'Leva alguns minutos.' : doZero ? 'Pode levar mais de uma hora.' : ''} Aviso aqui quando terminar.`);
+      M.estudarTudo({ forcar: doZero || !!apenas, minNovas: 1, apenas }).then((r) => { if (!r.condos) sendToSuggestionGroup('🧠 Estudo geral: nada para ler (poucas mensagens guardadas).'); })
         .catch((e) => sendToSuggestionGroup(`⚠️ Estudo geral parou: ${e.message}`));
       return true;
     }

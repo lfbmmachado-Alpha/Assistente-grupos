@@ -121,6 +121,50 @@ async function panorama(condos, dias) {
   return blocos.join('\n\n');
 }
 
+// ---------- busca no histórico inteiro de um condomínio ("me traga as últimas brigas no grupo X") ----------
+// Lê TODAS as mensagens guardadas do condomínio. Se couber em uma leitura, vai direto; se não, lê em partes separando
+// só os trechos que interessam à pergunta, e a resposta final é montada em cima desses trechos.
+const INSTR_TRECHOS = `Você ajuda numa busca em conversas de WhatsApp de um condomínio. Recebe a PERGUNTA do dono da administradora e uma PARTE das conversas.
+Separe TUDO o que interessa para responder a pergunta nesta parte: copie as mensagens relevantes como estão (com data, hora, grupo e autor),
+em ordem, incluindo as mensagens em volta que dão contexto (quem começou, quem respondeu, como terminou). Entenda a pergunta pelo sentido,
+não por palavra: "briga" inclui discussão, troca de acusações, ironia, ameaça, reclamação exaltada; "problema" inclui o que não foi resolvido.
+Se nada interessar nesta parte, devolva lista vazia. Responda SOMENTE JSON: {"trechos": ["[dd/mm hh:mm] (grupo) Autor: texto", "..."]}`;
+
+async function buscaProfunda(condo, pergunta) {
+  const fmt = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const msgs = (await q(
+    `SELECT m.ts, m.text, m.author_name, m.from_me, c.kind FROM messages m JOIN chats c ON c.jid = m.chat_jid
+     WHERE c.condo_key = $1 AND LENGTH(m.text) > 1 AND m.text NOT LIKE '!%' ORDER BY m.ts DESC LIMIT 30000`, [condo.condo_key])).rows.reverse();
+  if (!msgs.length) return { material: 'Conversas: (nenhuma guardada)', n: 0 };
+  const linhas = msgs.map((m) => `[${fmt(m.ts)}] (${m.kind}) ${m.from_me || /alpha\s+(administradora|condom[ií]nios)/i.test(m.text || '') ? `EQUIPE ALPHA (${m.author_name || ''})` : m.author_name || 'Participante'}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 600)}`);
+  const cab = `Período guardado: ${fmt(msgs[0].ts)} a ${fmt(msgs[msgs.length - 1].ts)} · ${msgs.length} mensagens (todas foram lidas)`;
+  const LIM = 300000;
+  if (linhas.reduce((t, l) => t + l.length + 1, 0) <= LIM) return { material: `${cab}\nConversas completas:\n${linhas.join('\n')}`, n: msgs.length };
+  // histórico grande: partes de ~200 mil caracteres, da mais nova para a mais antiga (até 12 partes)
+  const partes = []; let atual = [], tam = 0;
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    if (tam + linhas[i].length > 200000) { partes.push(atual.reverse()); atual = []; tam = 0; if (partes.length >= 12) break; }
+    atual.push(linhas[i]); tam += linhas[i].length + 1;
+  }
+  if (atual.length && partes.length < 12) partes.push(atual.reverse());
+  const lidas = partes.reduce((t, p) => t + p.length, 0);
+  const achados = [];
+  for (const p of partes) {
+    try {
+      const r = await gerarJSON(INSTR_TRECHOS, `PERGUNTA: ${pergunta}\n\nCONDOMÍNIO: ${condo.condo_name}\n\nPARTE DAS CONVERSAS:\n${p.join('\n')}`, { leve: true, tarefa: 'Busca nas conversas' });
+      achados.unshift((Array.isArray(r?.trechos) ? r.trechos : []).map((t) => String(t).slice(0, 700)));
+    } catch (e) { console.error('[busca]', e.message); }
+  }
+  let trechos = achados.flat();
+  let total = 0; const cabem = [];
+  for (let i = trechos.length - 1; i >= 0; i--) { total += trechos[i].length; if (total > LIM) break; cabem.unshift(trechos[i]); }
+  return {
+    material: `${lidas < msgs.length ? `Período guardado: ${fmt(msgs[0].ts)} a ${fmt(msgs[msgs.length - 1].ts)} · li as ${lidas} mensagens mais recentes de ${msgs.length}` : cab}\n` +
+      `Trechos das conversas que interessam à pergunta (${cabem.length}; o resto do histórico foi lido e não tinha relação):\n${cabem.join('\n') || '(nenhum trecho relacionado encontrado)'}`,
+    n: lidas,
+  };
+}
+
 export async function conversar(texto) {
   const condos = await listCondos();
   const alvo = citados(texto, condos);
@@ -129,15 +173,26 @@ export async function conversar(texto) {
   const historico = await getConversa();
   const hoje = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+  let material, perfil = '';
+  if (alvo.length === 1) {
+    material = (await buscaProfunda(alvo[0], texto)).material;
+    perfil = (await q(`SELECT texto FROM perfis WHERE condo_key = $1`, [alvo[0].condo_key]).catch(() => ({ rows: [] }))).rows[0]?.texto || '';
+    const fs = await fatosDo(alvo[0].condo_key);
+    if (fs.length) material = `Base:\n${fs.slice(0, 80).map((f) => `- ${f.fato}`).join('\n')}\n\n${material}`;
+    if (perfil) material = `Perfil do condomínio (estudo contínuo das conversas):\n${perfil}\n\n${material}`;
+  } else material = await panorama(escopo, dias);
   const entrada =
     `AGORA: ${hoje}\n` +
-    `ESCOPO: ${escopo.length === 1 ? `condomínio ${escopo[0].condo_name}` : `${escopo.length} condomínios acompanhados`} (últimos ${dias} dias)\n\n` +
+    `ESCOPO: ${escopo.length === 1 ? `condomínio ${escopo[0].condo_name} (todo o histórico guardado)` : `${escopo.length} condomínios acompanhados (últimos ${dias} dias)`}\n\n` +
     (historico.length ? `HISTÓRICO DA CONVERSA:\n${historico.map((h) => `LUIZ: ${h.p}\nVOCÊ: ${h.r}`).join('\n\n')}\n\n` : '') +
     `PERGUNTA DO LUIZ: ${texto}\n\n` +
     `DADOS DA OPERAÇÃO:\n${await dadosOperacionais(texto).catch((e) => `(indisponível: ${e.message})`)}\n\n` +
-    `MATERIAL DOS GRUPOS:\n${await panorama(escopo, dias)}`;
+    `MATERIAL DOS GRUPOS:\n${material}`;
 
-  const resposta = await gerarTexto(INSTR_CONVERSA, entrada);
+  const resposta = await gerarTexto(INSTR_CONVERSA + (alvo.length === 1 ? `
+- BUSCA EM UM CONDOMÍNIO: o material abaixo é o histórico guardado do condomínio (inteiro, ou os trechos ligados à pergunta). Responda como quem leu tudo:
+  traga os episódios do mais recente para o mais antigo, cada um com data, quem participou (primeiro nome e papel), o que foi dito (cite frases curtas
+  entre aspas), como terminou e se a Alpha se posicionou. Diga o período coberto. Se não houver nada sobre o que foi perguntado, diga isso.` : ''), entrada);
   await setSetting('conversa', JSON.stringify([...historico, { p: texto.slice(0, 500), r: resposta.slice(0, 1500) }].slice(-6)));
   return { resposta, escopo: escopo.length === 1 ? escopo[0].condo_name : null, total: escopo.length };
 }

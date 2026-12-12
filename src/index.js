@@ -81,7 +81,7 @@ await initDemandas();
 await initSugestoes();
 await initEstudo();
 { const M = await import('./manual.js'); await M.initManual();
-  // estudo geral das conversas: uma vez 6 min depois do deploy e toda madrugada de domingo
+  // estudo geral das conversas: histórico inteiro uma vez 6 min depois do deploy; depois, só as mensagens novas, toda madrugada
   setTimeout(() => M.estudoInicial().catch((e) => console.error('[estudo geral]', e.message)), 6 * 60 * 1000);
   setInterval(() => M.rodarEstudoSemanal().catch((e) => console.error('[estudo geral]', e.message)), 10 * 60 * 1000); }
 

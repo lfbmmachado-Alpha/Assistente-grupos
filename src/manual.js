@@ -5,7 +5,7 @@
 //   2) MANUAL DE ATENDIMENTO DA ALPHA: por tipo de demanda (portão, elevador, água, vazamento, boleto…), como a equipe
 //      resolve de verdade, que perguntas funcionam, o que gera reclamação e o tom das melhores respostas.
 // Também devolve ao Luiz as falhas de atendimento e as informações que faltam cadastrar.
-// Roda uma vez depois do deploy, toda madrugada de domingo (só nos condomínios com conversa nova) e com !estudar.
+// Roda uma vez depois do deploy (histórico inteiro), toda madrugada (só as mensagens novas) e com !estudar.
 import { pool, getSetting, setSetting, listCondos } from './db.js';
 import { gerarJSON } from './gemini.js';
 import { normalize } from './groups.js';
@@ -64,6 +64,7 @@ export async function initManual() {
       texto     TEXT NOT NULL,
       criado_em TIMESTAMPTZ DEFAULT now()
     );
+    ALTER TABLE perfis ADD COLUMN IF NOT EXISTS dados JSONB;
   `);
 }
 
@@ -119,39 +120,69 @@ function textoPerfil(p = {}) {
   return sec.map(([t, v]) => [t, lista(v)]).filter(([, v]) => v.length).map(([t, v]) => `${t}:\n${v.map((x) => `- ${x}`).join('\n')}`).join('\n');
 }
 
-export async function estudarCondo(c, { forcar = false } = {}) {
-  const msgs = (await q(
-    `SELECT m.ts, m.text, m.author_name, m.from_me, ch.kind AS chat_kind FROM messages m JOIN chats ch ON ch.jid = m.chat_jid
-     WHERE ch.condo_key = $1 AND ch.kind IN ('moradores','sindico','conselho') AND LENGTH(m.text) > 3 AND m.text NOT LIKE '!%'
-     ORDER BY m.ts DESC LIMIT 2500`, [c.condo_key])).rows.reverse();
-  if (msgs.length < 15) return { pulado: 'poucas mensagens' };
-  const ultima = msgs[msgs.length - 1].ts;
-  const ant = (await q(`SELECT ultima_msg, msgs FROM perfis WHERE condo_key = $1`, [c.condo_key])).rows[0];
-  if (!forcar && ant?.ultima_msg) {
-    const novas = msgs.filter((m) => new Date(m.ts) > new Date(ant.ultima_msg)).length;
-    if (novas < 20) return { pulado: 'sem conversa nova' };
+const vazio = () => ({ estrutura: [], pessoas_e_fornecedores: [], problemas_recorrentes: [], como_a_alpha_resolve_aqui: [], regras_e_combinados: [], cuidados: [], em_aberto: [] });
+const CAMPOS = Object.keys(vazio());
+const POR_PARTE = 150000; // caracteres de conversa por leitura
+
+// LEITURA CONTÍNUA: na primeira vez lê TODO o histórico guardado, em partes, da mais antiga para a mais nova; depois só o que
+// chegou desde a última leitura. Cada parte recebe o perfil atual e devolve o perfil atualizado, então nada deixa de ser lido
+// e o perfil acumula o histórico inteiro do condomínio (mesmo depois de anos).
+export async function estudarCondo(c, { forcar = false, minNovas = 20 } = {}) {
+  let ant = (await q(`SELECT * FROM perfis WHERE condo_key = $1`, [c.condo_key])).rows[0];
+  if (forcar) {
+    ant = null;
+    await q(`DELETE FROM casos WHERE condo_key = $1`, [c.condo_key]);
+    await q(`DELETE FROM achados WHERE condo_key = $1`, [c.condo_key]);
   }
-  // cabe em uma leitura: fica com o mais recente até ~150 mil caracteres
-  const linhas = []; let tam = 0;
-  for (let i = msgs.length - 1; i >= 0; i--) { const l = linhaMsg(msgs[i]); if (tam + l.length > 150000) break; linhas.unshift(l); tam += l.length; }
-  const r = await gerarJSON(INSTR_CONDO, `CONDOMÍNIO: ${c.condo_name}\n\nCONVERSAS (${linhas.length} mensagens, da mais antiga para a mais nova):\n${linhas.join('\n')}`,
-    { tarefa: 'Estudo geral das conversas', pensar: true });
-  if (!r || typeof r !== 'object') return { erro: 'sem resposta' };
-  const texto = textoPerfil(r.perfil);
-  await q(`INSERT INTO perfis (condo_key, texto, msgs, ultima_msg, atualizado_em) VALUES ($1,$2,$3,$4,now())
-           ON CONFLICT (condo_key) DO UPDATE SET texto = EXCLUDED.texto, msgs = EXCLUDED.msgs, ultima_msg = EXCLUDED.ultima_msg, atualizado_em = now()`,
-    [c.condo_key, texto, linhas.length, ultima]);
-  await q(`DELETE FROM casos WHERE condo_key = $1`, [c.condo_key]);
-  await q(`DELETE FROM achados WHERE condo_key = $1`, [c.condo_key]);
-  const casos = (Array.isArray(r.casos) ? r.casos : []).filter((x) => x && x.pedido).slice(0, 15);
-  for (const x of casos) {
-    await q(`INSERT INTO casos (condo_key, tipo, pedido, feito, resposta, resultado, licao) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [c.condo_key, normalize(x.tipo || 'outro').replace(/[^a-z]/g, '') || 'outro', curto(x.pedido, 300), curto(x.feito, 500), String(x.resposta || '').slice(0, 600), normalize(x.resultado || '').replace(/[^a-z]/g, ''), curto(x.licao, 300)]);
+  let desde = ant?.ultima_msg || new Date(0);
+  const total = (await q(
+    `SELECT COUNT(*)::int n FROM messages m JOIN chats ch ON ch.jid = m.chat_jid
+     WHERE ch.condo_key = $1 AND ch.kind IN ('moradores','sindico','conselho') AND m.ts > $2 AND LENGTH(m.text) > 3 AND m.text NOT LIKE '!%'`, [c.condo_key, desde])).rows[0].n;
+  // sem perfil: precisa de um mínimo de conversa; com perfil: espera juntar algumas mensagens novas (ou 7 dias)
+  const velho = ant && Date.now() - new Date(ant.atualizado_em).getTime() > 7 * 86400000;
+  if (!ant && total < 15) return { pulado: 'poucas mensagens' };
+  if (ant && (total < minNovas && !(velho && total >= 3))) return { pulado: 'sem conversa nova' };
+
+  let perfil = { ...vazio(), ...(ant?.dados || {}) };
+  const tot = { msgs: 0, casos: 0, falhas: 0, lacunas: 0, partes: 0 };
+  for (let parte = 0; parte < 40; parte++) {
+    const msgs = (await q(
+      `SELECT m.ts, m.text, m.author_name, m.from_me, ch.kind AS chat_kind FROM messages m JOIN chats ch ON ch.jid = m.chat_jid
+       WHERE ch.condo_key = $1 AND ch.kind IN ('moradores','sindico','conselho') AND m.ts > $2 AND LENGTH(m.text) > 3 AND m.text NOT LIKE '!%'
+       ORDER BY m.ts LIMIT 3000`, [c.condo_key, desde])).rows;
+    if (!msgs.length) break;
+    const linhas = []; let tam = 0, ultima = null;
+    for (const m of msgs) { const l = linhaMsg(m); if (linhas.length && tam + l.length > POR_PARTE) break; linhas.push(l); tam += l.length; ultima = m.ts; }
+    const temPerfil = CAMPOS.some((k) => perfil[k]?.length);
+    const r = await gerarJSON(INSTR_CONDO,
+      `CONDOMÍNIO: ${c.condo_name}\n\n` +
+      (temPerfil ? `PERFIL ATUAL (feito com as conversas ANTERIORES; devolva em "perfil" o perfil COMPLETO atualizado: mantenha o que continua valendo, ` +
+        `corrija o que mudou, tire de "em_aberto" o que foi resolvido, junte itens repetidos; até 12 itens por lista, os mais úteis):\n${JSON.stringify(perfil)}\n\n` : '') +
+      `CONVERSAS ${temPerfil ? 'NOVAS ' : ''}(${linhas.length} mensagens, da mais antiga para a mais nova):\n${linhas.join('\n')}`,
+      { tarefa: 'Estudo geral das conversas', pensar: true });
+    if (!r || typeof r !== 'object') return { erro: 'sem resposta' };
+    if (r.perfil && typeof r.perfil === 'object') { const n = vazio(); for (const k of CAMPOS) n[k] = lista(r.perfil[k]); perfil = n; }
+    tot.msgs += linhas.length; tot.partes++;
+    desde = ultima;
+    await q(`INSERT INTO perfis (condo_key, texto, dados, msgs, ultima_msg, atualizado_em) VALUES ($1,$2,$3,$4,$5,now())
+             ON CONFLICT (condo_key) DO UPDATE SET texto = EXCLUDED.texto, dados = EXCLUDED.dados, msgs = ${forcar && parte === 0 ? '' : 'perfis.msgs + '}EXCLUDED.msgs,
+               ultima_msg = EXCLUDED.ultima_msg, atualizado_em = now()`,
+      [c.condo_key, textoPerfil(perfil), JSON.stringify(perfil), linhas.length, ultima]);
+    const casos = (Array.isArray(r.casos) ? r.casos : []).filter((x) => x && x.pedido).slice(0, 15);
+    for (const x of casos) {
+      await q(`INSERT INTO casos (condo_key, tipo, pedido, feito, resposta, resultado, licao) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [c.condo_key, normalize(x.tipo || 'outro').replace(/[^a-z]/g, '') || 'outro', curto(x.pedido, 300), curto(x.feito, 500), String(x.resposta || '').slice(0, 600), normalize(x.resultado || '').replace(/[^a-z]/g, ''), curto(x.licao, 300)]);
+    }
+    const falhas = lista(r.falhas, 8), lacunas = lista(r.lacunas, 8);
+    for (const f of falhas) await q(`INSERT INTO achados (condo_key, classe, texto) VALUES ($1,'falha',$2)`, [c.condo_key, f]);
+    for (const f of lacunas) await q(`INSERT INTO achados (condo_key, classe, texto) VALUES ($1,'lacuna',$2)`, [c.condo_key, f]);
+    tot.casos += casos.length; tot.falhas += falhas.length; tot.lacunas += lacunas.length;
+    if (linhas.length === msgs.length && msgs.length < 3000) break; // leu até o fim
   }
-  const falhas = lista(r.falhas, 8), lacunas = lista(r.lacunas, 8);
-  for (const f of falhas) await q(`INSERT INTO achados (condo_key, classe, texto) VALUES ($1,'falha',$2)`, [c.condo_key, f]);
-  for (const f of lacunas) await q(`INSERT INTO achados (condo_key, classe, texto) VALUES ($1,'lacuna',$2)`, [c.condo_key, f]);
-  return { msgs: linhas.length, casos: casos.length, falhas: falhas.length, lacunas: lacunas.length };
+  // guarda os mais recentes: 80 casos e 60 achados por condomínio
+  await q(`DELETE FROM casos WHERE condo_key = $1 AND id NOT IN (SELECT id FROM casos WHERE condo_key = $1 ORDER BY id DESC LIMIT 80)`, [c.condo_key]);
+  await q(`DELETE FROM achados WHERE condo_key = $1 AND id NOT IN (SELECT id FROM achados WHERE condo_key = $1 ORDER BY id DESC LIMIT 60)`, [c.condo_key]);
+  return tot;
 }
 
 // ---------- 2) manual da Alpha (junta os casos de todos os condomínios) ----------
@@ -241,7 +272,7 @@ export async function contextoEstudo(condoKey, texto) {
 // ---------- rodada completa ----------
 let rodando = false;
 export const estudando = () => rodando;
-export async function estudarTudo({ forcar = false, avisar = true, apenas = null } = {}) {
+export async function estudarTudo({ forcar = false, avisar = true, apenas = null, minNovas = 20 } = {}) {
   if (rodando) return { ocupado: true };
   rodando = true;
   const tot = { condos: 0, pulados: 0, erros: 0, msgs: 0, casos: 0 };
@@ -249,7 +280,7 @@ export async function estudarTudo({ forcar = false, avisar = true, apenas = null
     const condos = (await listCondos()).filter((c) => !apenas || apenas.includes(c.condo_key));
     for (const c of condos) {
       try {
-        const r = await estudarCondo(c, { forcar });
+        const r = await estudarCondo(c, { forcar, minNovas });
         if (r.pulado) tot.pulados++;
         else if (r.erro) tot.erros++;
         else { tot.condos++; tot.msgs += r.msgs; tot.casos += r.casos; console.log(`[estudo geral] ${c.condo_name}: ${r.msgs} msgs, ${r.casos} casos, ${r.falhas} falhas, ${r.lacunas} lacunas`); }
@@ -270,7 +301,7 @@ async function relatorio(tot, m) {
   const falhas = (await q(`SELECT condo_key, texto FROM achados WHERE classe = 'falha' ORDER BY id DESC LIMIT 6`)).rows;
   const lac = (await q(`SELECT condo_key, texto FROM achados WHERE classe = 'lacuna' ORDER BY id DESC LIMIT 6`)).rows;
   return `🧠 *Estudo geral das conversas concluído*\n\n` +
-    `Li ${tot.msgs} mensagens de ${tot.condos} condomínio(s) (moradores, síndico, conselho e equipe) e separei ${tot.casos} casos reais.` +
+    `Li ${tot.msgs} mensagens de ${tot.condos} condomínio(s) (moradores, síndico, conselho e equipe) e separei ${tot.casos} casos reais. Daqui para frente leio as mensagens novas toda madrugada e atualizo sozinho.` +
     `${tot.pulados ? ` ${tot.pulados} sem conversa suficiente ou sem novidade.` : ''}${tot.erros ? ` ${tot.erros} com erro (tento de novo na próxima).` : ''}\n\n` +
     (tipos.length ? `*O que mais chega* (casos · resolvidos · sem resposta/reclamação)\n${tipos.map((t) => `• ${t.tipo}: ${t.n} · ${t.ok} · ${t.ruim}`).join('\n')}\n\n` : '') +
     (m?.erros_gerais?.length ? `*Erros de atendimento que mais se repetem*\n${m.erros_gerais.slice(0, 5).map((x) => `• ${x}`).join('\n')}\n\n` : '') +
@@ -280,20 +311,20 @@ async function relatorio(tot, m) {
     `Ver: !perfil Nome · !manual · !manual portão · !achados Nome`;
 }
 
-// toda madrugada de domingo (03h de Brasília), só o que tem conversa nova
+// toda madrugada (03h de Brasília): lê o que chegou de novo em cada condomínio e refaz o manual
 export async function rodarEstudoSemanal() {
   const x = new Date(Date.now() - 3 * 3600 * 1000);
-  if (x.getUTCDay() !== 0 || x.getUTCHours() !== 3) return;
+  if (x.getUTCHours() !== 3) return;
   const chave = x.toISOString().slice(0, 10);
-  if ((await getSetting('estudo_geral_semana')) === chave) return;
-  await setSetting('estudo_geral_semana', chave);
+  if ((await getSetting('estudo_geral_dia')) === chave) return;
+  await setSetting('estudo_geral_dia', chave);
   await estudarTudo({ avisar: false });
 }
 
-// uma vez depois do deploy de 12/12/2026
+// uma vez depois do deploy de 12/12/2026: lê todo o histórico guardado, do começo
 export async function estudoInicial() {
-  if (await getSetting('estudo_geral_inicial')) return;
-  await setSetting('estudo_geral_inicial', new Date().toISOString());
+  if (await getSetting('estudo_geral_inicial_v2')) return;
+  await setSetting('estudo_geral_inicial_v2', new Date().toISOString());
   await estudarTudo({ forcar: true });
 }
 
