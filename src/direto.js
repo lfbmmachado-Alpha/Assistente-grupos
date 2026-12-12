@@ -53,6 +53,7 @@ export async function tentarRespostaDireta(chat, novas, a) {
   if (!id) return segura('o envio falhou no WhatsApp');
   // guarda a própria resposta no histórico (o webhook ignora o que a IA envia)
   await saveMessage({ id, chatJid: chat.jid, ts: new Date(), authorJid: null, authorName: 'Assistente virtual (IA)', fromMe: true, kind: chat.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
+  if (msg.includes('?')) await agendarInsistencia(chat, id).catch(() => {});
   const autor = novas[0].author_name || 'Morador';
   await sendToSuggestionGroup(
     `🤖✅ *Respondi direto no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${autor}:*\n${truncate(texto, 500)}\n\n💬 *Minha resposta:*\n${truncate(msg, 1500)}` +
@@ -130,4 +131,66 @@ export async function retornoCortesia(chat, novas, historico) {
     `🤖✅ *Dei retorno no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${novas[0].author_name || 'Morador'}:*\n${truncate(texto, 400)}\n\n💬 *Minha resposta:*\n${truncate(msg, 900)}` +
     (r.para_equipe ? `\n\n🛠️ *Para a equipe:* ${String(r.para_equipe).trim()}` : ''));
   return { enviado: true };
+}
+
+
+// ---------- insistência quando ninguém responde ----------
+// A IA perguntou ou pediu um teste e o grupo ficou em silêncio: depois de um tempo (padrão 15 min; !direto insistir N) ela pergunta
+// UMA vez ao grupo todo se alguém pode testar/confirmar. Se continuar em silêncio pelo mesmo tempo, avisa a equipe no grupo 🤖 e para.
+const NOME_IA = 'Assistente virtual (IA)';
+async function filaInsistencia() { try { return JSON.parse(await getSetting('direto_insistencias', '[]')) || []; } catch { return []; } }
+export async function agendarInsistencia(chat, msgId, fase = 1) {
+  const f = (await filaInsistencia()).filter((x) => x.jid !== chat.jid);
+  f.push({ jid: chat.jid, condo_key: chat.condo_key, condo_name: chat.condo_name, kind: chat.kind, msgId, ts: new Date().toISOString(), fase });
+  await setSetting('direto_insistencias', JSON.stringify(f.slice(-50)));
+}
+
+const INSTR_INSISTIR = `Você é o assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você fez uma pergunta ou pediu um teste
+a um morador e NINGUÉM respondeu. Escreva UMA mensagem curta, muito educada, agora dirigida a TODOS os moradores, perguntando se alguém pode
+fazer o teste ou confirmar a situação, para a administradora saber se precisa acionar a manutenção.
+Formato: "Prezados moradores," / linha em branco / "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO>" / linha em branco / corpo em 2 ou 3 frases.
+Diga exatamente o que testar e inclua a dica prática do caso (portão: tentar com outro controle ou tag, pois pode ser bateria fraca do controle;
+elevador: se está parado e em qual andar; água/luz: se é só em uma unidade ou no prédio). Explique em meia frase por que pede ("para confirmarmos
+antes de acionar a manutenção"). Não prometa prazo nem visita. Sem emojis, sem assinatura (o sistema acrescenta).
+Responda SOMENTE JSON: {"texto": "...", "assunto": "o assunto em 3 ou 4 palavras"}`;
+
+export async function rodarInsistencias() {
+  const fila = await filaInsistencia();
+  if (!fila.length) return;
+  const espera = (Number(await getSetting('direto_insistir_min', '15')) || 15) * 60000;
+  if (espera <= 0) return;
+  const resto = [];
+  for (const it of fila) {
+    const idade = Date.now() - new Date(it.ts).getTime();
+    if (idade < espera) { resto.push(it); continue; }
+    if (idade > 6 * 3600 * 1000) continue; // velho demais (sistema ficou fora do ar): descarta
+    try {
+      const chat = { jid: it.jid, condo_key: it.condo_key, condo_name: it.condo_name, kind: it.kind };
+      if (!(await diretoLigado(chat))) continue;
+      const depois = (await pool.query(`SELECT 1 FROM messages WHERE chat_jid = $1 AND ts > $2 AND COALESCE(author_name,'') <> $3 LIMIT 1`, [it.jid, it.ts, NOME_IA])).rows;
+      if (depois.length) continue; // alguém respondeu: assunto segue pelo caminho normal
+      const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
+      if (h < 7 || h >= 22) { resto.push(it); continue; } // de madrugada não insiste; tenta de manhã
+      if (it.fase >= 2) {
+        await sendToSuggestionGroup(`🔔 *${it.condo_name || it.condo_key}:* perguntei no grupo duas vezes e ninguém respondeu. Vale alguém da equipe verificar (ligar para o zelador/portaria ou passar no local).`);
+        continue;
+      }
+      const { gerarJSON } = await import('./gemini.js');
+      const hist = (await recentMessages(it.jid, 12));
+      const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
+      const r = await gerarJSON(INSTR_INSISTIR,
+        `HORÁRIO: ${agora}\nCONDOMÍNIO: ${it.condo_name || ''}\nMINUTOS SEM RESPOSTA: ${Math.round(idade / 60000)}\n\nCONVERSA:\n` +
+        hist.map((m) => `${m.author_name === NOME_IA ? 'VOCÊ (assistente)' : m.author_name || 'Morador'}: ${String(m.text).slice(0, 600)}`).join('\n'),
+        { tarefa: 'Resposta direta (retorno ao morador)' });
+      if (!r?.texto || String(r.texto).length < 20 || SENSIVEL.test(r.texto)) continue;
+      const msg = await formatarDireto(r.texto);
+      const env = await sendText(it.jid, msg);
+      const id = env?.key?.id;
+      if (!id) continue;
+      await saveMessage({ id, chatJid: it.jid, ts: new Date(), authorJid: null, authorName: NOME_IA, fromMe: true, kind: it.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
+      resto.push({ ...it, msgId: id, ts: new Date().toISOString(), fase: 2 });
+      await sendToSuggestionGroup(`🤖🔁 *Ninguém respondeu em ${Math.round(idade / 60000)} min — perguntei ao grupo todo (${it.condo_name || it.condo_key})*\n\n💬 ${truncate(msg, 900)}`);
+    } catch (e) { console.error('[direto] insistência', e.message); }
+  }
+  await setSetting('direto_insistencias', JSON.stringify(resto));
 }

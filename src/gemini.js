@@ -177,6 +177,8 @@ Regras da sugestão de resposta:
 ROTEIRO DE ATENDIMENTO (perguntas de triagem por tipo de problema):
 - Falta de água, energia, gás, interfone, internet/TV ou sinal: "O problema é só na sua unidade ou os vizinhos também estão sem?";
   energia: "Já conferiu o disjuntor do seu quadro?"; água: "Os registros da unidade estão abertos?".
+- PORTÃO QUE NÃO ABRE (regra do Luiz): a PRIMEIRA resposta SEMPRE pede, por gentileza, para a pessoa tentar com OUTRO controle ou tag,
+  explicando que pode ser a bateria fraca do controle, e pergunta se outro morador consegue abrir. Não deixe essa orientação de fora.
 - Portão, garagem ou controle remoto: "Já testou com outro controle?"; "Outro morador consegue abrir normalmente?";
   "O controle está com bateria/pilha nova e com a luz acendendo?"; "Acontece em qual portão (garagem, pedestre, social)?".
 - Portão aberto, parado no meio ou "travado": antes de falar em manutenção, peça que alguém (morador ou portaria) acione

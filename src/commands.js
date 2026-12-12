@@ -308,6 +308,12 @@ export async function handleCommand(msg, suggestionGroup) {
         await reply(`⏱️ Nos grupos com resposta direta, espero *${n} segundos* depois da última mensagem do morador antes de responder.`);
         return true;
       }
+      if (sub === 'insistir' && /^\d+$/.test(nomeC)) {
+        const n = Math.min(240, Number(nomeC));
+        await setSetting('direto_insistir_min', String(n));
+        await reply(n ? `🔁 Se ninguém responder em *${n} minutos* ao que eu perguntei no grupo, pergunto uma vez ao grupo todo; se continuar em silêncio, aviso aqui.` : '🔁 Não insisto mais quando ninguém responde.');
+        return true;
+      }
       if (sub === 'assinatura' && nomeC) { await setSetting('direto_assinatura', nomeC); await reply(`Assinatura das respostas diretas: "${nomeC}" + Alpha Administradora.`); return true; }
       if (sub === 'teste') {
         // !direto teste Nome — grupo de teste: a equipe escreve como se fosse morador (liga/desliga)
@@ -336,7 +342,7 @@ export async function handleCommand(msg, suggestionGroup) {
       const l = await D.condosDiretos();
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
-      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto parar · !direto voltar · !direto assinatura Texto`);
+      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto parar · !direto voltar · !direto assinatura Texto`);
       return true;
     }
 
