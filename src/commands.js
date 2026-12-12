@@ -81,7 +81,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
 !estudar [Nome] — lê todas as conversas e refaz perfis e manual · !perfil Nome · !manual [tipo] · !achados [Nome]
-!fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
+!retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
 !apelido nome no quadro = nome do grupo — liga um condomínio do quadro ao grupo (ex.: !apelido helena perez = helena borja)
@@ -290,6 +290,17 @@ export async function handleCommand(msg, suggestionGroup) {
       if (a0 === 'referencia' && args[1]) { await setSetting('tom_referencia', args[1]); await reply(`Referência de tom: *${args[1]}*. Vale a partir do próximo estudo (!estudar).`); return true; }
       if (/^(ligar|desligar)$/.test(a0)) { await setSetting('estudo_geral', a0 === 'ligar' ? 'sim' : 'nao'); await reply(`Perfil e manual nas sugestões: *${a0 === 'ligar' ? 'ligados' : 'desligados'}*.`); return true; }
       await reply(await M.textoManual(args.join(' ')));
+      return true;
+    }
+
+    case 'retencao': {
+      // !retencao nunca | !retencao 365 — por quanto tempo as mensagens ficam guardadas (padrão: para sempre)
+      const a = normalize(args[0] || '');
+      if (/^(nunca|sempre|0)$/.test(a)) { await setSetting('retencao_dias', '0'); await reply('🗄️ Mensagens guardadas *para sempre* (nada é apagado).'); return true; }
+      if (/^\d+$/.test(a) && Number(a) >= 30) { await setSetting('retencao_dias', a); await reply(`🗄️ Mensagens com mais de *${a} dias* passam a ser apagadas (uma vez por dia).`); return true; }
+      const d = Number(await getSetting('retencao_dias', '0')) || 0;
+      const n = (await pool.query(`SELECT COUNT(*)::int n, MIN(ts) m FROM messages`)).rows[0];
+      await reply(`🗄️ Guardando: *${d >= 30 ? `${d} dias` : 'para sempre'}*.\n${n.n} mensagens guardadas${n.m ? `, a mais antiga de ${new Date(n.m).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}` : ''}.\n!retencao nunca · !retencao 365 (mínimo 30)`);
       return true;
     }
 

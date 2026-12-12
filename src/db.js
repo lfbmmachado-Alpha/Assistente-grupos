@@ -191,7 +191,10 @@ export async function stats() {
       (SELECT COUNT(*) FROM chats WHERE kind <> 'privado') AS grupos`);
   return r.rows[0];
 }
-export async function purgeOld(days) {
+// Por padrão NÃO apaga nada (pedido do Luiz em 12/12/2026: nunca esquecer). Só apaga se alguém definir um prazo com !retencao N.
+export async function purgeOld() {
+  const days = Number(await getSetting('retencao_dias', '0')) || 0;
+  if (days < 30) return;
   const r = await q(`DELETE FROM messages WHERE ts < now() - ($1 || ' days')::interval`, [String(days)]);
   if (r.rowCount) console.log(`[limpeza] ${r.rowCount} mensagens antigas removidas`);
 }
