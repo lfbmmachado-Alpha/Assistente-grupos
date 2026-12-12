@@ -24,7 +24,9 @@ async function assinatura() {
 export async function formatarDireto(texto) {
   const corpo = String(texto || '').replace(/\r/g, '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
     .filter((l) => !/^(att|atenciosamente|abs|abraços?)[.,!]*$/i.test(l) && !/alpha (administradora|condom[ií]nios)/i.test(l)).join('\n\n');
-  return `${corpo}\n\nAtt\n\n${await assinatura()}\n*Alpha Administradora*`;
+  // toda resposta no grupo termina colocando-se à disposição (pedido do Luiz)
+  const fecho = /(à|a) disposi[çc][ãa]o/i.test(corpo) ? '' : '\n\nPermaneço à disposição.';
+  return `${corpo}${fecho}\n\nAtt\n\n${await assinatura()}\n*Alpha Administradora*`;
 }
 
 // Decide e, se puder, envia. Devolve { enviado: true } ou { enviado: false, motivo } (aí segue como sugestão normal).
@@ -76,7 +78,7 @@ RESPONDA (responder: true) quando a pessoa: avisar que o problema se resolveu; a
 disser que vai fazer o que você orientou. Quem atende bem sempre dá retorno a quem deu retorno.
 NÃO RESPONDA (responder: false) quando: for só um emoji/figurinha depois de você já ter se despedido; a mensagem for para outro morador;
 a pessoa trouxer um PROBLEMA NOVO, reclamação ou pergunta que precise de análise (aí "novo_assunto": true, e outra rotina cuida).
-COMO ESCREVER: educado, caloroso e breve, como o funcionário de referência nos EXEMPLOS (copie o jeito, não o conteúdo).
+COMO ESCREVER: MUITO educado, caloroso e breve (agradeça, use "por gentileza", "agradeço", e termine colocando-se à disposição), como o funcionário de referência nos EXEMPLOS (copie o jeito, não o conteúdo).
 Formato: "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO> <primeiro nome>," / linha em branco / corpo em 1 a 3 frases curtas.
 Se a pessoa avisou que resolveu: agradeça por avisar, diga que fica registrado (e que o chamado será atualizado, se você tinha dito que encaminharia)
 e coloque-se à disposição. Se deu a informação pedida: agradeça e diga o próximo passo SEM prometer prazo, visita nem valor.

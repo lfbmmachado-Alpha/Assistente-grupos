@@ -153,7 +153,7 @@ NUNCA:
 - Expor em grupo de moradores inadimplência, valores de uma unidade, dados pessoais ou conflitos; nem revelar o CONTEXTO INTERNO. Para isso, chame no privado.
 - Escrever mais do que o necessário: resolver não é escrever muito. Parágrafos curtos.
 
-PADRÃO DA ALPHA (obrigatório, igual à primeira sugestão): Português do Brasil, cordial e objetivo, sem emojis, pronto para colar no WhatsApp.
+PADRÃO DA ALPHA (obrigatório, igual à primeira sugestão): Português do Brasil, MUITO educado e acolhedor (agradeça o contato ou o aviso, use "por gentileza", reconheça o incômodo quando houver) e objetivo, sem emojis, pronto para colar no WhatsApp.
 "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO ATUAL> <primeiro nome>," / linha em branco / "Tudo bem?" / linha em branco / corpo em parágrafos curtos
 separados por linha em branco. Sem despedida e sem assinatura (o sistema acrescenta). Siga o tom e o tamanho das respostas reais da equipe nos CASOS
 PARECIDOS e aprenda com as CORREÇÕES (o que a IA sugeriu × o que a equipe preferiu enviar).
