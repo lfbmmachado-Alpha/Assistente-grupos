@@ -297,7 +297,15 @@ export async function executarAnalise(chat, msgs) {
   } catch (e) { console.error('[estudo geral]', e.message); }
   const a = await analisar({ chat, historico, novas, interno, conhecimento });
   console.log(`[análise] "${chat.name}" → ${a?.precisa_atencao ? 'AVISAR' : 'não precisa'} (${a?.categoria || '-'}, ${a?.urgencia || '-'}) ${a?.resumo || ''}`);
-  if (!a?.precisa_atencao) return;
+  if (!a?.precisa_atencao) {
+    // grupos com resposta direta: o morador respondeu à IA ("já resolveu", "obrigada")? ela agradece e fecha o assunto
+    try {
+      const { retornoCortesia } = await import('./direto.js');
+      const c = await retornoCortesia(chat, novas, historico);
+      if (c.enviado) console.log(`[direto] "${chat.name}" → retorno de cortesia enviado`);
+    } catch (e) { console.error('[direto] cortesia', e.message); }
+    return;
+  }
 
   // Segunda leitura, só para o que precisa de resposta: tenta RESOLVER (dossiê do condomínio, casos parecidos, correções da equipe)
   if (a.sugestao && (await resolutivoLigado())) {

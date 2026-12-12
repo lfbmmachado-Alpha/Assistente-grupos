@@ -65,3 +65,67 @@ export async function ligarDireto(condoKey, ligar) {
   await setSetting('resposta_direta', JSON.stringify(l));
   return l;
 }
+
+// ---------- retorno de cortesia ----------
+// O morador respondeu à IA ("já resolveu, o portão abriu", "obrigada", "ok, vou testar"): a análise normal diz que não precisa
+// de atenção, mas quem atende bem não deixa a pessoa falando sozinha. Nos grupos com resposta direta, a IA agradece o retorno
+// e fecha o assunto com educação, no jeito do funcionário de referência (Leandro), e avisa a equipe do que mudou.
+const INSTR_CORTESIA = `Você é o assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você respondeu a um morador há pouco
+e ele(a) acabou de escrever de volta. Decida se cabe uma resposta curta de cortesia e escreva-a.
+RESPONDA (responder: true) quando a pessoa: avisar que o problema se resolveu; agradecer; dar a informação que você pediu; confirmar um teste;
+disser que vai fazer o que você orientou. Quem atende bem sempre dá retorno a quem deu retorno.
+NÃO RESPONDA (responder: false) quando: for só um emoji/figurinha depois de você já ter se despedido; a mensagem for para outro morador;
+a pessoa trouxer um PROBLEMA NOVO, reclamação ou pergunta que precise de análise (aí "novo_assunto": true, e outra rotina cuida).
+COMO ESCREVER: educado, caloroso e breve, como o funcionário de referência nos EXEMPLOS (copie o jeito, não o conteúdo).
+Formato: "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO> <primeiro nome>," / linha em branco / corpo em 1 a 3 frases curtas.
+Se a pessoa avisou que resolveu: agradeça por avisar, diga que fica registrado (e que o chamado será atualizado, se você tinha dito que encaminharia)
+e coloque-se à disposição. Se deu a informação pedida: agradeça e diga o próximo passo SEM prometer prazo, visita nem valor.
+Sem emojis, sem assinatura (o sistema acrescenta). Nunca invente fato.
+Responda SOMENTE JSON: {"responder": true|false, "texto": "...", "resolvido": true|false, "novo_assunto": true|false,
+"para_equipe": "o que a equipe precisa saber ou fazer por causa desse retorno, em uma frase (ex.: 'morador avisou que o portão voltou: cancelar o chamado'); vazio se nada"}`;
+
+export async function retornoCortesia(chat, novas, historico) {
+  if (!(await diretoLigado(chat))) return { enviado: false };
+  const NOME = 'Assistente virtual (IA)';
+  const tsNova = new Date(novas[0].ts).getTime();
+  const minhas = historico.filter((m) => m.author_name === NOME && tsNova - new Date(m.ts).getTime() < 6 * 3600 * 1000);
+  if (!minhas.length) return { enviado: false };
+  const ultimaMinha = minhas[minhas.length - 1];
+  const citou = novas.some((m) => m.quoted_id && minhas.some((x) => x.id === m.quoted_id));
+  // sem citar: só se for logo depois da minha resposta (conversa em andamento) e ninguém da equipe tiver entrado no meio
+  const depois = historico.filter((m) => new Date(m.ts) > new Date(ultimaMinha.ts));
+  if (!citou && (tsNova - new Date(ultimaMinha.ts).getTime() > 45 * 60000 || depois.some((m) => m.from_me && m.author_name !== NOME))) return { enviado: false };
+  const texto = novas.map((m) => m.text).join('\n');
+  if (SENSIVEL.test(texto)) return { enviado: false };
+  // não entra em pingue-pongue de agradecimentos
+  const chave = `direto_cortesia_${chat.jid}`;
+  const ult = await getSetting(chave);
+  if (ult && Date.now() - new Date(ult).getTime() < 10 * 60000 && texto.trim().length < 25) return { enviado: false };
+
+  const { gerarJSON } = await import('./gemini.js');
+  const ref = await getSetting('tom_referencia', 'Leandro');
+  const ex = (await pool.query(
+    `SELECT m.text FROM messages m JOIN chats ch ON ch.jid = m.chat_jid
+     WHERE ch.kind = 'moradores' AND m.author_name ILIKE $1 AND LENGTH(m.text) BETWEEN 40 AND 500 AND m.text NOT LIKE '[%'
+     ORDER BY m.ts DESC LIMIT 10`, [`${ref}%`]).catch(() => ({ rows: [] }))).rows.map((x) => `• ${x.text.replace(/\s+/g, ' ').slice(0, 400)}`);
+  const hora = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
+  const l = (m) => `[${hora(m.ts)}] ${m.author_name === NOME ? 'VOCÊ (assistente)' : m.from_me ? `EQUIPE ALPHA (${m.author_name || ''})` : m.author_name || 'Morador'}: ${String(m.text).slice(0, 600)}`;
+  const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
+  const r = await gerarJSON(INSTR_CORTESIA,
+    `HORÁRIO: ${agora}\nCONDOMÍNIO: ${chat.condo_name || ''}\n\nCONVERSA RECENTE:\n${historico.slice(-12).map(l).join('\n')}\n\n` +
+    `MENSAGEM QUE ACABOU DE CHEGAR${citou ? ' (respondendo à sua mensagem)' : ''}:\n${novas.map(l).join('\n')}\n\n` +
+    `EXEMPLOS DO FUNCIONÁRIO DE REFERÊNCIA (${ref}):\n${ex.join('\n') || '(sem exemplos guardados: seja cordial e simples)'}`,
+    { tarefa: 'Resposta direta (retorno ao morador)' });
+  if (r?.novo_assunto || !r?.responder || String(r.texto || '').trim().length < 10) return { enviado: false, novo: !!r?.novo_assunto };
+  if (SENSIVEL.test(r.texto)) return { enviado: false };
+  const msg = await formatarDireto(r.texto);
+  const env = await sendText(chat.jid, msg);
+  const id = env?.key?.id;
+  if (!id) return { enviado: false };
+  await saveMessage({ id, chatJid: chat.jid, ts: new Date(), authorJid: null, authorName: NOME, fromMe: true, kind: chat.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(
+    `🤖✅ *Dei retorno no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${novas[0].author_name || 'Morador'}:*\n${truncate(texto, 400)}\n\n💬 *Minha resposta:*\n${truncate(msg, 900)}` +
+    (r.para_equipe ? `\n\n🛠️ *Para a equipe:* ${String(r.para_equipe).trim()}` : ''));
+  return { enviado: true };
+}
