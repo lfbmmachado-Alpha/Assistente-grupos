@@ -164,3 +164,24 @@ export async function limpeza1211() {
     (vis.length ? `Edital mandado como imagem, que não é visita (apaguei ${vis.length}):\n${vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador})`).join('\n')}\n\n` : 'Nenhum edital sobrando.\n\n') +
     `Ludmila não é da Alpha: ${lud?.apagadas?.length ? `apaguei ${lud.apagadas.length} ida(s) (${lud.apagadas.map((x) => x.condo_nome).join(', ')}) e ` : ''}ela não conta mais como equipe.`);
 }
+
+// 12/12/2026: ida 997 (Regina, Carlos mandou só fotos) e ida 992 (Viena D, mensagem de moradora) não eram vistoria.
+export async function limpeza1212() {
+  const chave = 'limpeza_20261212';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-17T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { pool } = await import('./db.js');
+  const { dataCurta, hora, diaBR, ajustarOrdinarias } = await import('./visitas.js');
+  const vis = (await pool.query(`DELETE FROM visitas WHERE id = ANY($1) AND motivo = 'fotos no grupo' RETURNING *`, [[997, 992]])).rows;
+  let desc = [];
+  try { desc = JSON.parse(await getSetting('visitas_descartadas', '[]')); } catch {}
+  for (const v of vis) { const k = `${v.condo_key}|${diaBR(v.entrada)}`; if (!desc.includes(k)) desc.push(k); }
+  await setSetting('visitas_descartadas', JSON.stringify(desc.slice(-500)));
+  const { marcarNaoEquipe } = await import('./util.js');
+  await marcarNaoEquipe('Rosilene');
+  await ajustarOrdinarias();
+  if (vis.length) await sendToSuggestionGroup(`🧹 *Idas apagadas:* só foto/mensagem, sem aviso de que estava no prédio:\n` +
+    vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador})`).join('\n') +
+    `\n\nRosilene não conta mais como equipe. Daqui para frente foto sem aviso de presença não abre ida (!fotos ligar volta ao jeito antigo).`);
+}

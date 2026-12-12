@@ -379,8 +379,13 @@ async function processarVisitaAgora(chat, condoKey, msg) {
   if (aberta) await q(`UPDATE visitas SET ultima_atividade = $2 WHERE id = $1`, [aberta.id, ts]);
   // foto/vídeo (com ou sem legenda) mandado por funcionário conta como presença no local
   const soMidia = /^\[(imagem|vídeo)\]/.test(String(msg.text).trim());
+  // foto SEM aviso de que está no prédio (sem legenda, ou legenda sem sinal de presença) não abre ida:
+  // só prolonga uma ida que já está aberta. Para voltar ao jeito antigo: !fotos ligar
+  const legendaMidia = String(msg.text).trim().replace(/^\[(imagem|vídeo)\]\s*/, '');
+  const fotoAbre = (await getSetting('fotos_sozinhas_contam', 'nao')) === 'sim' || temPresenca(legendaMidia);
   if (soMidia && (msg.equipe || (await vistoriadorPeloNome(msg.authorName)))) {
     if (aberta) return 'durante';
+    if (!fotoAbre) { console.log(`[visita] foto sem aviso de presença não abre ida: ${vistoriador} em ${chat.condo_name || condoKey}`); return 'nenhum'; }
     await fecharAnteriores(vistoriador, condoKey, ts);
     const tipo = await definirTipo(condoKey, 'indefinido', ts, '');
     await q(

@@ -80,7 +80,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !vistoriadores — quem está cadastrado
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
-!naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
+!fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
 !apelido nome no quadro = nome do grupo — liga um condomínio do quadro ao grupo (ex.: !apelido helena perez = helena borja)
@@ -240,6 +240,16 @@ export async function handleCommand(msg, suggestionGroup) {
         `${modo === 'teste' ? '🧪 *Modo teste*' : '🚀 *Modo produção* (todos os condomínios; a lista abaixo não está em uso)'}\n\n` +
         (linhas.length ? `Condomínios em teste:\n${linhas.join('\n')}` : 'Nenhum condomínio em teste. Use !teste incluir Nome.')
       );
+      return true;
+    }
+
+    case 'fotos': {
+      // !fotos ligar|desligar — foto/vídeo sem aviso de presença abre ida? (desligado: só conta com legenda de presença ou durante uma ida aberta)
+      const m = normalize(args.join(' '));
+      if (/(ligar|sim|on|ativar)/.test(m)) { await setSetting('fotos_sozinhas_contam', 'sim'); await reply('📷 Foto/vídeo sozinho *abre ida* de novo (volta ao jeito antigo).'); return true; }
+      if (/(desligar|nao|off|desativar)/.test(m)) { await setSetting('fotos_sozinhas_contam', 'nao'); await reply('📷 Foto/vídeo sem aviso de que está no prédio *não abre ida*. Só conta se a legenda disser que está lá ("segue foto do hall", "portão ok"…) ou se já houver uma ida aberta.'); return true; }
+      const lig = (await getSetting('fotos_sozinhas_contam', 'nao')) === 'sim';
+      await reply(`📷 Foto sozinha abre ida: *${lig ? 'sim' : 'não'}*.\n!fotos ligar · !fotos desligar`);
       return true;
     }
 
