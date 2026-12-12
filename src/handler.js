@@ -301,11 +301,20 @@ export async function executarAnalise(chat, msgs) {
         a.sugestao = r.sugestao;
         a.acao_interna = r.acao_interna;
         a.falta_saber = r.falta_saber;
+        a.envio_direto = r.envio_direto;
         if (r.nota_interna) a.nota_interna = r.nota_interna;
         console.log(`[resolver] "${chat.name}" → dossiê ${r.usou.dossie ? 'sim' : 'não'}, ${r.usou.casos} caso(s) parecido(s), ${r.usou.correcoes} correção(ões)`);
       }
     } catch (e) { console.error('[resolver]', e.message); } // se falhar, fica a primeira sugestão
   }
+
+  // Resposta direta no grupo: só nos condomínios ligados pelo Luiz (!direto) e só quando as travas deixam
+  try {
+    const { tentarRespostaDireta } = await import('./direto.js');
+    const d = await tentarRespostaDireta(chat, novas, a);
+    if (d.enviado) { console.log(`[direto] "${chat.name}" → respondido no grupo`); return; }
+    if (d.motivo) { a.nota_interna = `⏸️ Não respondi sozinha no grupo: ${d.motivo}.${a.nota_interna ? ` ${a.nota_interna}` : ''}`; console.log(`[direto] "${chat.name}" → segurou: ${d.motivo}`); }
+  } catch (e) { console.error('[direto]', e.message); }
 
   await markPending([...ids], a.resumo || null);
   await notificar(chat, novas, a);

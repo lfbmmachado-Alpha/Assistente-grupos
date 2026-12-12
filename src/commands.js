@@ -81,6 +81,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !envio Kesse = Condominios Kesse 19h — relatório diário do vistoriador num grupo
 !envios — envios programados (!envio testar N · !envio remover N)
 !estudar — lê as mensagens novas agora · !estudar Nome ou !estudar tudo — relê do zero · !perfil Nome · !manual [tipo] · !achados [Nome]
+!direto ligar|desligar Nome · !direto parar — IA responde no próprio grupo (teste)
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -291,6 +292,32 @@ export async function handleCommand(msg, suggestionGroup) {
       if (a0 === 'referencia' && args[1]) { await setSetting('tom_referencia', args[1]); await reply(`Referência de tom: *${args[1]}*. Vale a partir do próximo estudo (!estudar).`); return true; }
       if (/^(ligar|desligar)$/.test(a0)) { await setSetting('estudo_geral', a0 === 'ligar' ? 'sim' : 'nao'); await reply(`Perfil e manual nas sugestões: *${a0 === 'ligar' ? 'ligados' : 'desligados'}*.`); return true; }
       await reply(await M.textoManual(args.join(' ')));
+      return true;
+    }
+
+    case 'direto': {
+      // !direto ligar Nome | desligar Nome | parar | voltar | assinatura Texto — IA responde no próprio grupo de moradores (teste)
+      const D = await import('./direto.js');
+      const sub = normalize(args[0] || '');
+      const nomeC = args.slice(1).join(' ').trim();
+      if (sub === 'parar') { await setSetting('resposta_direta_pausa', 'sim'); await reply('⏸️ Resposta direta *parada em todos os grupos*. Volto a só sugerir aqui. Para retomar: !direto voltar'); return true; }
+      if (sub === 'voltar') { await setSetting('resposta_direta_pausa', 'nao'); await reply('▶️ Resposta direta retomada nos condomínios ligados.'); return true; }
+      if (sub === 'assinatura' && nomeC) { await setSetting('direto_assinatura', nomeC); await reply(`Assinatura das respostas diretas: "${nomeC}" + Alpha Administradora.`); return true; }
+      if (sub === 'ligar' || sub === 'desligar') {
+        const c = nomeC && (await listCondos()).find((x) => normalize(x.condo_name || '') === normalize(nomeC)) ||
+          (nomeC && (await listCondos()).filter((x) => normalize(x.condo_name || '').includes(normalize(nomeC))));
+        const um = Array.isArray(c) ? (c.length === 1 ? c[0] : null) : c;
+        if (!um) { await reply(Array.isArray(c) && c.length > 1 ? `Mais de um condomínio com esse nome: ${c.map((x) => x.condo_name).join(', ')}. Escreva o nome completo.` : `Não achei o condomínio "${nomeC}". Ele precisa já ter um grupo comigo dentro.`); return true; }
+        await D.ligarDireto(um.condo_key, sub === 'ligar');
+        await reply(sub === 'ligar'
+          ? `🤖 *Resposta direta LIGADA em ${um.condo_name}* (só no grupo de moradores).\n\nEu respondo sozinha quando tiver segurança; o que for sensível ou depender da equipe continua vindo para cá como sugestão. Tudo o que eu enviar aparece aqui.\n\nParar na hora: !direto parar · Desligar: !direto desligar ${um.condo_name}`
+          : `Resposta direta *desligada* em ${um.condo_name}. Volto a só sugerir aqui.`);
+        return true;
+      }
+      const l = await D.condosDiretos();
+      const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
+      const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
+      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto parar · !direto voltar · !direto assinatura Texto`);
       return true;
     }
 

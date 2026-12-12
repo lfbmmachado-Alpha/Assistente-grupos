@@ -165,8 +165,15 @@ Responda SOMENTE JSON:
   "sugestao": "a resposta pronta para enviar",
   "acao_interna": "o que a equipe da Alpha precisa FAZER para resolver de fato, em até 3 passos curtos, dizendo quem (responsável do dossiê). Vazio se não houver nada a fazer.",
   "nota_interna": "o que só o Luiz deve saber: risco, cuidado, pendência vencida, contradição com o que já foi dito. Vazio se nada.",
-  "falta_saber": "informação que NÃO existe no material e que, se a Alpha cadastrasse, faria a IA resolver esse tipo de caso sozinha. Uma frase, ou vazio."
-}`;
+  "falta_saber": "informação que NÃO existe no material e que, se a Alpha cadastrasse, faria a IA resolver esse tipo de caso sozinha. Uma frase, ou vazio.",
+  "envio_direto": {"pode": true|false, "motivo": "por que não, em uma frase (vazio se pode)"}
+}
+"envio_direto" responde: esta resposta poderia ser enviada no grupo pela própria IA, SEM ninguém da Alpha revisar? Só "pode": true se TUDO for verdade:
+(1) cada fato da resposta está no material (nada suposto) ou é orientação geral marcada como tal; (2) não promete prazo, visita, serviço, valor nem decisão
+que dependa da equipe, do síndico ou de terceiros — pedir informação, pedir que outro morador teste, orientar um passo simples, informar o que já consta e
+dizer que o caso foi registrado e encaminhado ao responsável PODE; (3) não é conflito entre moradores, reclamação contra a Alpha/síndico/funcionário, cobrança,
+inadimplência, multa, assunto jurídico, de segurança ou de saúde; (4) a mensagem era mesmo para a administradora (não conversa entre moradores);
+(5) você não ficou em dúvida sobre o que a pessoa quer. Na dúvida, false.`;
 
 function linha(m) {
   const t = br(m.ts);
@@ -218,6 +225,7 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
     acao_interna: String(r.acao_interna || '').trim(),
     nota_interna: String(r.nota_interna || '').trim(),
     falta_saber: String(r.falta_saber || '').trim(),
+    envio_direto: { pode: r.envio_direto?.pode === true, motivo: String(r.envio_direto?.motivo || '').trim() },
     usou: { dossie: !!dos, casos: casos.length, correcoes: corr.length },
   };
 }
