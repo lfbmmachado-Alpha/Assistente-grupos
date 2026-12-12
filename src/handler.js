@@ -210,8 +210,11 @@ async function processar(d) {
     return;
   }
 
-  agendarAnalise(msg, { ...chat, condo_key: condoKey });
-  console.log(`[fila] "${chat.name}" análise em ${config.debounceSeconds}s`);
+  // grupos com resposta direta: espera curta (o morador está aguardando no grupo); nos demais, a espera normal
+  let espera = config.debounceSeconds;
+  try { const { diretoLigado } = await import('./direto.js'); if (await diretoLigado({ ...chat, condo_key: condoKey })) espera = Number(await getSetting('direto_espera', '20')) || 20; } catch {}
+  agendarAnalise(msg, { ...chat, condo_key: condoKey }, espera);
+  console.log(`[fila] "${chat.name}" análise em ${espera}s`);
 }
 
 async function garantirChat(msg) {
@@ -246,7 +249,7 @@ async function permitido(chat, condoKey) {
 // Espera a pessoa parar de escrever e analisa a sequência de mensagens de uma vez.
 const pendentesPorChat = new Map(); // chatJid -> { timer, msgs, chat }
 
-function agendarAnalise(msg, chat) {
+function agendarAnalise(msg, chat, espera = config.debounceSeconds) {
   const atual = pendentesPorChat.get(msg.chatJid) || { msgs: [], chat };
   clearTimeout(atual.timer);
   atual.msgs.push(msg);
@@ -254,7 +257,7 @@ function agendarAnalise(msg, chat) {
   atual.timer = setTimeout(() => {
     pendentesPorChat.delete(msg.chatJid);
     executarAnalise(atual.chat, atual.msgs).catch((e) => console.error('[análise]', e.message));
-  }, config.debounceSeconds * 1000);
+  }, espera * 1000);
   pendentesPorChat.set(msg.chatJid, atual);
 }
 
