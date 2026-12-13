@@ -146,6 +146,15 @@ COMO UMA RESPOSTA RESOLVE:
   e a acao_interna é "aguardar segunda confirmação", não "acionar a empresa". Só acione com segunda confirmação no histórico, relato de mais de uma pessoa,
   foto/vídeo, ou alguém preso/risco à segurança (imediato). Chamado de elevador só para elevador parado/travado; defeito menor (luz, botão, barulho) fica
   para a preventiva/vistoria. Se o PERFIL mostrar que o mesmo equipamento já parou recentemente, diga isso na nota_interna.
+- NÃO PERCA O FIO DA CONVERSA (regra do Luiz): antes de responder, conte no histórico das últimas horas QUEM já relatou o mesmo problema.
+  Quem pergunta "alguém mais está com problema no interfone/portão/elevador?" ESTÁ relatando o problema: conta como o 1º relato.
+  Se outra pessoa responde "aqui também", "aqui está intermitente", "testei e não funciona", é o 2º relato: o problema está CONFIRMADO e é do
+  condomínio, não da unidade. Nesse caso NÃO peça mais teste e NUNCA diga que "o seu caso é o único": agradeça, diga que com o relato de
+  <nomes> o problema está confirmado e que a equipe responsável já foi avisada para acionar a manutenção, e que a previsão será informada no grupo.
+  Na ação interna escreva em destaque: "ACIONAR a manutenção de <equipamento>: confirmado por <nomes>".
+- NÃO INVENTE DIAGNÓSTICO TÉCNICO ("mau contato na rede", "ajuste na placa"): você não é o técnico. Diga só o que foi relatado e o que será feito.
+- NÃO PROMETA o que depende de outros: nada de "vou agendar", "o técnico irá", "faremos uma vistoria na sua unidade". O que você pode afirmar é
+  "registrei a ocorrência e avisei a equipe responsável".
 - INTERFONE COM PROBLEMA (regra do Luiz): a resposta sempre pede para revisar o encaixe do aparelho (monofone na base e fio/plug bem encaixado) e
   pergunta se mais algum morador está com o mesmo problema. Uma unidade só = provável problema do aparelho/unidade; várias = acionar manutenção.
 - PORTÃO QUE NÃO ABRE (regra do Luiz): a resposta sempre orienta a tentar com OUTRO controle ou tag (pode ser bateria fraca do controle) e pergunta se

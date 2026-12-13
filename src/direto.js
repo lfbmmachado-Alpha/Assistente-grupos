@@ -11,6 +11,9 @@ const MAX_HORA = () => Number(process.env.DIRETO_MAX_HORA || 6);
 // assuntos em que a IA nunca responde sozinha, mesmo com o condomínio ligado
 export const SENSIVEL = /(inadimpl|d[eé]bito|d[ií]vida|devendo|protesto|negativ|advogad|jur[ií]dic|processo|justi[cç]a|procon|pol[ií]cia|boletim de ocorr|amea[cç]|agress|ass[eé]dio|furto|roubo|assalt|invas[aã]o|acidente|ferid|morte|faleceu|inc[eê]ndio|trocar de administradora|destitui|multa|advert[eê]ncia|notifica[cç][aã]o|indeniza|preju[ií]zo|ressarc)/i;
 
+// promessa que a IA não pode fazer sozinha (agendar, técnico vai, visita na unidade, diagnóstico): segura como sugestão
+export const PROMESSA = /(\b(vou|irei|vamos|iremos)\s+(agendar|marcar|enviar (um|o) t[eé]cnico)|agendar a (verifica[cç][aã]o|visita)|agendaremos|defini[cç][aã]o sobre a visita|o t[eé]cnico (ir[aá]|vai|estar[aá]|comparecer[aá])|vistoria espec[ií]fica|no seu aparelho|mau contato|na pr[oó]pria placa|o seu caso [eé] o [uú]nico)/i;
+
 export async function condosDiretos() { return getList('resposta_direta'); }
 export async function diretoLigado(chat) {
   if (!chat?.condo_key || chat.kind !== 'moradores') return false;
@@ -38,6 +41,7 @@ export async function tentarRespostaDireta(chat, novas, a) {
   if (a.envio_direto.pode !== true) return segura(a.envio_direto.motivo || 'a IA não teve segurança para responder sozinha');
   const texto = novas.map((m) => m.text).join('\n');
   if (SENSIVEL.test(texto) || SENSIVEL.test(a.sugestao)) return segura('assunto sensível (cobrança, jurídico, segurança, multa ou conflito): só com a equipe');
+  if (PROMESSA.test(a.sugestao)) return segura('a resposta prometia agendamento/visita ou dava diagnóstico técnico: revisar antes de enviar');
   if (a.categoria === 'financeiro' && /(unidade|apto|apartamento|meu boleto|minha taxa|valor)/i.test(texto)) return segura('assunto financeiro de uma unidade: responder no privado');
   // alguém da equipe respondeu enquanto a IA pensava?
   const ultimaTs = new Date(novas[novas.length - 1].ts).getTime();
@@ -53,7 +57,9 @@ export async function tentarRespostaDireta(chat, novas, a) {
   if (!id) return segura('o envio falhou no WhatsApp');
   // guarda a própria resposta no histórico (o webhook ignora o que a IA envia)
   await saveMessage({ id, chatJid: chat.jid, ts: new Date(), authorJid: null, authorName: 'Assistente virtual (IA)', fromMe: true, kind: chat.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
-  if (msg.includes('?')) await agendarInsistencia(chat, id).catch(() => {});
+  const pede = msg.replace(/tudo bem\?/gi, '');
+  if (pede.includes('?') && !/confirmad[oa]|equipe respons[aá]vel j[aá] foi avisada|avisei a equipe/i.test(pede)) await agendarInsistencia(chat, id).catch(() => {});
+  else await cancelarInsistencia(chat.jid).catch(() => {});
   const autor = novas[0].author_name || 'Morador';
   await sendToSuggestionGroup(
     `🤖✅ *Respondi direto no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${autor}:*\n${truncate(texto, 500)}\n\n💬 *Minha resposta:*\n${truncate(msg, 1500)}` +
@@ -84,6 +90,10 @@ Formato: "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO> <primeiro nome>," / 
 Se a pessoa avisou que resolveu: agradeça por avisar, diga que fica registrado (e que o chamado será atualizado, se você tinha dito que encaminharia)
 e coloque-se à disposição. Se deu a informação pedida: agradeça e diga o próximo passo SEM prometer prazo, visita nem valor.
 Sem emojis, sem assinatura (o sistema acrescenta). Nunca invente fato.
+SEGUNDO RELATO: se a pessoa confirma que TAMBÉM está com o problema que outro morador relatou (quem perguntou "alguém mais está com problema?" já é o
+1º relato), o problema está CONFIRMADO e é do condomínio: agradeça, diga que com os relatos de <nomes> está confirmado e que a equipe responsável
+já foi avisada para acionar a manutenção; "para_equipe": "ACIONAR a manutenção de <equipamento>: confirmado por <nomes>". Nunca diga que o caso é o único.
+Não dê diagnóstico técnico e não prometa agendamento, técnico ou visita: afirme só "registrei a ocorrência e avisei a equipe responsável".
 Responda SOMENTE JSON: {"responder": true|false, "texto": "...", "resolvido": true|false, "novo_assunto": true|false,
 "para_equipe": "o que a equipe precisa saber ou fazer por causa desse retorno, em uma frase (ex.: 'morador avisou que o portão voltou: cancelar o chamado'); vazio se nada"}`;
 
@@ -120,7 +130,10 @@ export async function retornoCortesia(chat, novas, historico) {
     `EXEMPLOS DO FUNCIONÁRIO DE REFERÊNCIA (${ref}):\n${ex.join('\n') || '(sem exemplos guardados: seja cordial e simples)'}`,
     { tarefa: 'Resposta direta (retorno ao morador)' });
   if (r?.novo_assunto || !r?.responder || String(r.texto || '').trim().length < 10) return { enviado: false, novo: !!r?.novo_assunto };
-  if (SENSIVEL.test(r.texto)) return { enviado: false };
+  if (SENSIVEL.test(r.texto) || PROMESSA.test(r.texto)) {
+    await sendToSuggestionGroup(`⏸️ *${chat.condo_name || chat.condo_key}:* ${novas[0].author_name || 'morador'} respondeu ("${truncate(texto, 200)}") e eu não respondi sozinha porque meu texto prometia algo ou tocava em assunto sensível. Sugestão para revisar:\n\n${truncate(String(r.texto), 900)}`).catch(() => {});
+    return { enviado: false };
+  }
   const msg = await formatarDireto(r.texto);
   const env = await sendText(chat.jid, msg);
   const id = env?.key?.id;
@@ -145,6 +158,11 @@ export async function agendarInsistencia(chat, msgId, fase = 1) {
   await setSetting('direto_insistencias', JSON.stringify(f.slice(-50)));
 }
 
+export async function cancelarInsistencia(jid) {
+  const f = await filaInsistencia();
+  if (f.some((x) => x.jid === jid)) await setSetting('direto_insistencias', JSON.stringify(f.filter((x) => x.jid !== jid)));
+}
+
 const INSTR_INSISTIR = `Você é o assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você fez uma pergunta ou pediu um teste
 a um morador e NINGUÉM respondeu. Escreva UMA mensagem curta, muito educada, agora dirigida a TODOS os moradores, perguntando se alguém pode
 fazer o teste ou confirmar a situação, para a administradora saber se precisa acionar a manutenção.
@@ -152,6 +170,8 @@ Formato: "Prezados moradores," / linha em branco / "<Bom dia|Boa tarde|Boa noite
 Diga exatamente o que testar e inclua a dica prática do caso (portão: tentar com outro controle ou tag, pois pode ser bateria fraca do controle;
 interfone: se mais alguém está com problema e pedir para revisar o encaixe do aparelho; elevador: se está parado e em qual andar; água/luz: se é só em uma unidade ou no prédio). Explique em meia frase por que pede ("para confirmarmos
 antes de acionar a manutenção"). Não prometa prazo nem visita. Sem emojis, sem assinatura (o sistema acrescenta).
+Trate SOMENTE do assunto da SUA ÚLTIMA mensagem (a pergunta que ficou sem resposta). Não misture assuntos antigos da conversa.
+Se a conversa mostrar que a pergunta JÁ foi respondida ou que o problema já foi confirmado por mais de uma pessoa ou resolvido, NÃO insista: devolva "texto" vazio.
 Responda SOMENTE JSON: {"texto": "...", "assunto": "o assunto em 3 ou 4 palavras"}`;
 
 export async function rodarInsistencias() {
@@ -176,7 +196,7 @@ export async function rodarInsistencias() {
         continue;
       }
       const { gerarJSON } = await import('./gemini.js');
-      const hist = (await recentMessages(it.jid, 12));
+      const hist = (await recentMessages(it.jid, 12)).filter((m) => Date.now() - new Date(m.ts).getTime() < 3 * 3600 * 1000);
       const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
       const r = await gerarJSON(INSTR_INSISTIR,
         `HORÁRIO: ${agora}\nCONDOMÍNIO: ${it.condo_name || ''}\nMINUTOS SEM RESPOSTA: ${Math.round(idade / 60000)}\n\nCONVERSA:\n` +
