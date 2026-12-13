@@ -150,7 +150,7 @@ a um morador e NINGUÉM respondeu. Escreva UMA mensagem curta, muito educada, ag
 fazer o teste ou confirmar a situação, para a administradora saber se precisa acionar a manutenção.
 Formato: "Prezados moradores," / linha em branco / "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO>" / linha em branco / corpo em 2 ou 3 frases.
 Diga exatamente o que testar e inclua a dica prática do caso (portão: tentar com outro controle ou tag, pois pode ser bateria fraca do controle;
-elevador: se está parado e em qual andar; água/luz: se é só em uma unidade ou no prédio). Explique em meia frase por que pede ("para confirmarmos
+interfone: se mais alguém está com problema e pedir para revisar o encaixe do aparelho; elevador: se está parado e em qual andar; água/luz: se é só em uma unidade ou no prédio). Explique em meia frase por que pede ("para confirmarmos
 antes de acionar a manutenção"). Não prometa prazo nem visita. Sem emojis, sem assinatura (o sistema acrescenta).
 Responda SOMENTE JSON: {"texto": "...", "assunto": "o assunto em 3 ou 4 palavras"}`;
 

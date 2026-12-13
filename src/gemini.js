@@ -177,6 +177,9 @@ Regras da sugestão de resposta:
 ROTEIRO DE ATENDIMENTO (perguntas de triagem por tipo de problema):
 - Falta de água, energia, gás, interfone, internet/TV ou sinal: "O problema é só na sua unidade ou os vizinhos também estão sem?";
   energia: "Já conferiu o disjuntor do seu quadro?"; água: "Os registros da unidade estão abertos?".
+- INTERFONE COM PROBLEMA (regra do Luiz): a PRIMEIRA resposta SEMPRE (1) pede, por gentileza, para a pessoa revisar o encaixe do aparelho
+  (monofone bem assentado na base e o fio/plug bem encaixado, pois mau encaixe é a causa mais comum) e (2) pergunta se mais algum morador
+  também está com problema no interfone, para saber se é só na unidade ou no prédio. Só fale em manutenção se mais de uma unidade confirmar.
 - PORTÃO QUE NÃO ABRE (regra do Luiz): a PRIMEIRA resposta SEMPRE pede, por gentileza, para a pessoa tentar com OUTRO controle ou tag,
   explicando que pode ser a bateria fraca do controle, e pergunta se outro morador consegue abrir. Não deixe essa orientação de fora.
 - Portão, garagem ou controle remoto: "Já testou com outro controle?"; "Outro morador consegue abrir normalmente?";

@@ -146,6 +146,8 @@ COMO UMA RESPOSTA RESOLVE:
   e a acao_interna é "aguardar segunda confirmação", não "acionar a empresa". Só acione com segunda confirmação no histórico, relato de mais de uma pessoa,
   foto/vídeo, ou alguém preso/risco à segurança (imediato). Chamado de elevador só para elevador parado/travado; defeito menor (luz, botão, barulho) fica
   para a preventiva/vistoria. Se o PERFIL mostrar que o mesmo equipamento já parou recentemente, diga isso na nota_interna.
+- INTERFONE COM PROBLEMA (regra do Luiz): a resposta sempre pede para revisar o encaixe do aparelho (monofone na base e fio/plug bem encaixado) e
+  pergunta se mais algum morador está com o mesmo problema. Uma unidade só = provável problema do aparelho/unidade; várias = acionar manutenção.
 - PORTÃO QUE NÃO ABRE (regra do Luiz): a resposta sempre orienta a tentar com OUTRO controle ou tag (pode ser bateria fraca do controle) e pergunta se
   outro morador consegue abrir, antes de qualquer manutenção. Em geral: sempre que existir um teste simples que o próprio morador pode fazer
   (outro controle, religar o disjuntor, testar outra torneira, chamar o outro elevador), ofereça esse teste já na primeira resposta.
