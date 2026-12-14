@@ -77,14 +77,15 @@ export function textoTarde(p) {
   const agora = new Date();
   const faltam = p.total - p.feitas;
   const semana = `📊 *Semana:* ${p.feitas} de ${p.total} (${pct(p.feitas, p.total)}%) · ${faltam ? `faltam ${faltam}` : 'todas feitas 🎉'}`;
+  const pend = faltam ? `\n\n📅 *Ainda falta vistoriar (${p.pendentes.length})*\n${[...p.pendentes].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR')).join(' · ')}` : '';
   if (!p.hoje.length && !p.extras.length) {
-    return `🌙 *Resumo do dia — ${p.nome}* · ${ds(agora)} ${dm(agora)}\n\nHoje não registramos nenhuma vistoria sua.\n\n${semana}`;
+    return `🌙 *Resumo do dia — ${p.nome}* · ${ds(agora)} ${dm(agora)}\n\nHoje não registramos nenhuma vistoria sua.\n\n${semana}${pend}`;
   }
   const est = [...p.hoje, ...p.extras].some((x) => x.est);
   return `🌙 *Resumo do dia — ${p.nome}* · ${ds(agora)} ${dm(agora)}\n\n` +
     (p.hoje.length ? `✅ *Vistorias de hoje (${p.hoje.length})*\n${p.hoje.map((x) => x.linha).join('\n')}\n\n` : '') +
     (p.extras.length ? `➕ *Idas extras de hoje (${p.extras.length})*\n${p.extras.map((x) => x.linha).join('\n')}\n\n` : '') +
-    `${semana}\n\nObrigado pelo dia! 👏` +
+    `${semana}${pend}\n\nObrigado pelo dia! 👏` +
     (est ? `\n_* saída estimada (10 min após a última mensagem)_` : '');
 }
 
@@ -120,7 +121,17 @@ export async function textoGeral(d) {
     `✅ Vistorias hoje: *${vist.length}* · ➕ idas extras: ${extras.length} · 📏 leituras registradas: ${leit}\n\n` +
     (blocos.length ? `${blocos.join('\n\n')}\n\n` : 'Nenhuma ida registrada hoje.\n\n') +
     `📊 *Semana:* ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam ${tot - feitas}` +
+    faltando(d) +
     (est ? `\n_* saída estimada (10 min após a última mensagem)_` : '');
+}
+
+// quais condomínios ainda não tiveram a vistoria da semana, por responsável
+function faltando(d) {
+  const com = d.pessoas.filter((p) => p.pendentes.length).sort((a, b) => b.pendentes.length - a.pendentes.length);
+  if (!com.length) return '\n\n🎉 Todos os condomínios da semana já foram vistoriados.';
+  const ord = (l) => [...l].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR'));
+  return `\n\n📅 *Falta vistoriar nesta semana (${com.reduce((t, p) => t + p.pendentes.length, 0)})*\n` +
+    com.map((p) => `👤 *${p.nome}* (${p.pendentes.length}): ${ord(p.pendentes).join(' · ')}`).join('\n');
 }
 
 async function grupoGeral() {
