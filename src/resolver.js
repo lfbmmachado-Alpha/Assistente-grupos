@@ -244,7 +244,7 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
   if (interno.length) {
     partes.push(`\nCONTEXTO INTERNO (grupos de síndico/conselho; não revelar na sugestão):\n${interno.slice(-40).map(linha).join('\n')}`);
   }
-  const r = await gerarJSON(INSTR, partes.join('\n'), { tarefa: 'Sugestões (resposta resolutiva)', pensar: true });
+  const r = await gerarJSON(INSTR + (conhecimento.persona || ''), partes.join('\n'), { tarefa: 'Sugestões (resposta resolutiva)', pensar: true });
   if (!r?.sugestao || String(r.sugestao).trim().length < 20) return null;
   return {
     sugestao: String(r.sugestao).trim(),

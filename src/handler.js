@@ -298,6 +298,12 @@ export async function executarAnalise(chat, msgs) {
     const { contextoEstudo } = await import('./manual.js');
     Object.assign(conhecimento, await contextoEstudo(chat.condo_key, novas.map((m) => m.text).join('\n')));
   } catch (e) { console.error('[estudo geral]', e.message); }
+  // identidade e jeito de atender (texto único para todas as etapas; !persona desligar volta ao anterior)
+  try {
+    const { textoPersona } = await import('./persona.js');
+    const { diretoLigado } = await import('./direto.js');
+    conhecimento.persona = await textoPersona({ direto: await diretoLigado(chat) });
+  } catch (e) { console.error('[persona]', e.message); }
   const a = await analisar({ chat, historico, novas, interno, conhecimento });
   console.log(`[análise] "${chat.name}" → ${a?.precisa_atencao ? 'AVISAR' : 'não precisa'} (${a?.categoria || '-'}, ${a?.urgencia || '-'}) ${a?.resumo || ''}`);
   if (!a?.precisa_atencao) {

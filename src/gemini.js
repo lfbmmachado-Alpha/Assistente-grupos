@@ -285,7 +285,7 @@ export async function analisar({ chat, historico, novas, interno, conhecimento =
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent?key=${config.geminiKey}`;
   const body = {
-    systemInstruction: { parts: [{ text: INSTRUCOES }] },
+    systemInstruction: { parts: [{ text: INSTRUCOES + (conhecimento.persona || '') }] },
     contents: [{ role: 'user', parts: [{ text: partes.join('\n') }] }],
     generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
   };

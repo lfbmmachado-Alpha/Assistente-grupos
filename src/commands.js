@@ -82,6 +82,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !envios — envios programados (!envio testar N · !envio remover N)
 !estudar — lê as mensagens novas agora · !estudar Nome ou !estudar tudo — relê do zero · !perfil Nome · !manual [tipo] · !achados [Nome]
 !direto ligar|desligar Nome · !direto parar — IA responde no próprio grupo (teste)
+!persona ligar|desligar|ver — identidade e jeito de atender
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -349,6 +350,17 @@ export async function handleCommand(msg, suggestionGroup) {
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
       await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
+      return true;
+    }
+
+    case 'persona': {
+      // !persona ligar|desligar|ver — identidade e jeito de atender (humanização). Desligar volta exatamente ao comportamento anterior.
+      const P = await import('./persona.js');
+      const a0 = normalize(args[0] || '');
+      if (a0 === 'desligar') { await setSetting('persona', 'nao'); await reply('Identidade/humanização *desligada*: as respostas voltam às instruções anteriores. Nenhum dado foi alterado.'); return true; }
+      if (a0 === 'ligar') { await setSetting('persona', 'sim'); await reply('Identidade/humanização *ligada*.'); return true; }
+      if (a0 === 'ver') { await reply((await P.textoPersona({ direto: true })).trim() || 'Está desligada.'); return true; }
+      await reply(`Identidade/humanização: *${(await P.personaLigada()) ? 'ligada' : 'desligada'}* · nome nas respostas diretas: *${await P.nomePersona()}*\n!persona ligar · !persona desligar · !persona ver · trocar o nome: !direto assinatura Nome`);
       return true;
     }
 

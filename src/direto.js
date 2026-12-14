@@ -23,7 +23,7 @@ export async function diretoLigado(chat) {
 }
 
 async function assinatura() {
-  return (await getSetting('direto_assinatura', 'Zinho')) || 'Zinho';
+  return (await getSetting('direto_assinatura', 'Ana')) || 'Ana';
 }
 export async function formatarDireto(texto) {
   const corpo = String(texto || '').replace(/\r/g, '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
@@ -80,7 +80,7 @@ export async function ligarDireto(condoKey, ligar) {
 // O morador respondeu à IA ("já resolveu, o portão abriu", "obrigada", "ok, vou testar"): a análise normal diz que não precisa
 // de atenção, mas quem atende bem não deixa a pessoa falando sozinha. Nos grupos com resposta direta, a IA agradece o retorno
 // e fecha o assunto com educação, no jeito do funcionário de referência (Leandro), e avisa a equipe do que mudou.
-const INSTR_CORTESIA = `Você é o Zinho, assistente da Alpha Administradora, num grupo de WhatsApp de condomínio. Você respondeu a um morador há pouco
+const INSTR_CORTESIA = `Você é a assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você respondeu a um morador há pouco
 e ele(a) acabou de escrever de volta. Decida se cabe uma resposta curta de cortesia e escreva-a.
 RESPONDA (responder: true) quando a pessoa: avisar que o problema se resolveu; agradecer; dar a informação que você pediu; confirmar um teste;
 disser que vai fazer o que você orientou. Quem atende bem sempre dá retorno a quem deu retorno.
@@ -125,7 +125,8 @@ export async function retornoCortesia(chat, novas, historico) {
   const hora = (d) => new Date(d).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
   const l = (m) => `[${hora(m.ts)}] ${m.author_name === NOME ? 'VOCÊ (assistente)' : m.from_me ? `EQUIPE ALPHA (${m.author_name || ''})` : m.author_name || 'Morador'}: ${String(m.text).slice(0, 600)}`;
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
-  const r = await gerarJSON(INSTR_CORTESIA,
+  const { textoPersona } = await import('./persona.js');
+  const r = await gerarJSON(INSTR_CORTESIA + (await textoPersona({ direto: true })),
     `HORÁRIO: ${agora}\nCONDOMÍNIO: ${chat.condo_name || ''}\n\nCONVERSA RECENTE:\n${historico.slice(-12).map(l).join('\n')}\n\n` +
     `MENSAGEM QUE ACABOU DE CHEGAR${citou ? ' (respondendo à sua mensagem)' : ''}:\n${novas.map(l).join('\n')}\n\n` +
     `EXEMPLOS DO FUNCIONÁRIO DE REFERÊNCIA (${ref}):\n${ex.join('\n') || '(sem exemplos guardados: seja cordial e simples)'}`,
@@ -165,7 +166,7 @@ export async function cancelarInsistencia(jid) {
   if (f.some((x) => x.jid === jid)) await setSetting('direto_insistencias', JSON.stringify(f.filter((x) => x.jid !== jid)));
 }
 
-const INSTR_INSISTIR = `Você é o Zinho, assistente da Alpha Administradora, num grupo de WhatsApp de condomínio. Você fez uma pergunta ou pediu um teste
+const INSTR_INSISTIR = `Você é a assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você fez uma pergunta ou pediu um teste
 a um morador e NINGUÉM respondeu. Escreva UMA mensagem curta, muito educada, agora dirigida a TODOS os moradores, perguntando se alguém pode
 fazer o teste ou confirmar a situação, para a administradora saber se precisa acionar a manutenção.
 Formato: "Prezados moradores," / linha em branco / "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO>" / linha em branco / corpo em 2 ou 3 frases.
@@ -201,7 +202,8 @@ export async function rodarInsistencias() {
       const { gerarJSON } = await import('./gemini.js');
       const hist = (await recentMessages(it.jid, 12)).filter((m) => Date.now() - new Date(m.ts).getTime() < 3 * 3600 * 1000);
       const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
-      const r = await gerarJSON(INSTR_INSISTIR,
+      const { textoPersona } = await import('./persona.js');
+      const r = await gerarJSON(INSTR_INSISTIR + (await textoPersona({ direto: true })),
         `HORÁRIO: ${agora}\nCONDOMÍNIO: ${it.condo_name || ''}\nMINUTOS SEM RESPOSTA: ${Math.round(idade / 60000)}\n\nCONVERSA:\n` +
         hist.map((m) => `${m.author_name === NOME_IA ? 'VOCÊ (assistente)' : m.author_name || 'Morador'}: ${String(m.text).slice(0, 600)}`).join('\n'),
         { tarefa: 'Resposta direta (retorno ao morador)' });
@@ -241,7 +243,7 @@ export async function avisarChamado(chat, { resumo, acao, texto }) {
   const msg = `🔧 *Chamado para verificar — ${chat.condo_name || chat.condo_key}*\n\n` +
     `📌 ${String(resumo || '').trim() || truncate(texto || '', 300)}` +
     (acao ? `\n\n🛠️ *O que fazer:* ${String(acao).trim()}` : '') +
-    `\n\n_Aviso automático do Zinho (grupo do condomínio)._`;
+    `\n\n_Aviso automático da assistente virtual (grupo do condomínio)._`;
   const g = await grupoChamados();
   if (g) await sendText(g.jid, msg);
   else await sendToSuggestionGroup(`${msg}\n\n⚠️ Não achei o grupo de chamados ("${await getSetting('direto_grupo_chamados', 'Falando com a Cheru')}"). Estou nele? Para trocar: !direto chamados = Nome do grupo`);
