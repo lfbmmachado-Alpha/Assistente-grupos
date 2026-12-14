@@ -185,3 +185,31 @@ export async function limpeza1212() {
     vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador})`).join('\n') +
     `\n\nRosilene não conta mais como equipe. Daqui para frente foto sem aviso de presença não abre ida (!fotos ligar volta ao jeito antigo).`);
 }
+
+// 14/12/2026: Leandro não foi ao Ipê; ele só respondeu a uma moradora e a resposta virou ida. Apaga as idas dele no Ipê de hoje
+// que não dizem com todas as letras que ele estava no local (as de lista manual ficam).
+export async function limpeza1214() {
+  const chave = 'limpeza_20261214';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-18T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { pool } = await import('./db.js');
+  const { dataCurta, hora, diaBR, ajustarOrdinarias, PRESENCA_FORTE } = await import('./visitas.js');
+  const vis = (await pool.query(
+    `SELECT * FROM visitas WHERE vistoriador ILIKE 'Leandro%' AND (condo_nome ILIKE 'Ip%' OR condo_key LIKE 'ipe%') AND origem <> 'lista'
+       AND entrada >= '2026-12-14T03:00:00Z' AND entrada < '2026-12-15T03:00:00Z' ORDER BY entrada`)).rows
+    .filter((v) => !PRESENCA_FORTE.test(String(v.entrada_txt || '')));
+  if (!vis.length) { await sendToSuggestionGroup('🧹 Ipê 14/12: não achei ida do Leandro lançada por resposta a morador (pode já ter sido apagada).'); return; }
+  let desc = [];
+  try { desc = JSON.parse(await getSetting('visitas_descartadas', '[]')); } catch {}
+  for (const v of vis) {
+    await pool.query('DELETE FROM visitas WHERE id = $1', [v.id]);
+    const k = `${v.condo_key}|${diaBR(v.entrada)}`;
+    if (!desc.includes(k)) desc.push(k);
+  }
+  await setSetting('visitas_descartadas', JSON.stringify(desc.slice(-500)));
+  await ajustarOrdinarias();
+  await sendToSuggestionGroup(`🧹 *Ida apagada:* resposta a moradora não é ida ao condomínio\n` +
+    vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador}): "${String(v.entrada_txt || '').replace(/\s+/g, ' ').slice(0, 140)}"`).join('\n') +
+    `\n\nDaqui para frente, resposta a uma pessoa só conta como ida se disser que está ou esteve no local.`);
+}

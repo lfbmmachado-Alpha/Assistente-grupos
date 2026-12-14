@@ -154,6 +154,16 @@ export const PRESENCA_FORTE = /(cheguei|chegamos|chegando a[ií]|estou aqui|esta
 // Presença FRACA: providência no local ou item de checklist ("Extintores ok", "Limpeza sendo conferida")
 export const PRESENCA = new RegExp(PRESENCA_FORTE.source + '|' +
   /(passei (a[ií]|aqui|hoje|n[oa] |pel[oa])|fui (a[ií]|hoje|n[oa] |ao |at[eé])|fomos (a[ií]|hoje|n[oa] |ao )|realizei|realizamos|finaliz|sa[ií]ndo|deixei|entreguei|retirei|levei|acompanhei|acompanhando|verifiquei|verificando|constatei|conferi |conferindo|sendo conferid|sendo verificad|\b(ok|conferid[oa]s?|verificad[oa]s?|funcionando|em ordem)\s*[.!✅👍]*$)/.source, 'i');
+// Mensagem dirigida a UMA pessoa ("Boa tarde Maria,", "Olá Sr. João,") — e não aos moradores em geral
+export function respostaAPessoa(texto) {
+  const m = String(texto || '').trim().match(/^(bom dia|boa tarde|boa noite|ol[aá]|oi)[,!]?\s+((?:sr|sra|dona|seu)\.?\s+)?(\S+)/i);
+  if (!m) return false;
+  const nome = m[3];
+  if (!/^[A-ZÀ-Ú][a-zà-ú]{2,}[,!.:]?$/.test(nome)) return false;       // nome próprio: maiúscula + minúsculas
+  return !/^(todos|todas|pessoal|moradores|cond[oô]minos|prezad|senhores|gente|vizinhos|estou|estamos|passei|fui|fomos|segue|seguem|informo|cheguei|hoje|tudo)/i.test(nome);
+}
+// Sem ida aberta, relato "durante" só abre ida com verbo de quem foi até lá
+const IDA_FEITA = /(passei (a[ií]|aqui|hoje|n[oa] |pel[oa])|fui (a[ií]|hoje|n[oa] |ao |at[eé])|fomos (a[ií]|hoje|n[oa] |ao )|deixei|entreguei|retirei|levei|acompanhei|acompanhando)/i;
 // Comunicado aos moradores ("Prezados moradores… gostaria de informar…"): só conta com presença FORTE
 const COMUNICADO = /^\s*(\*?\s*)?(prezad[oa]s?|caros?|senhores|informamos|comunicado|aviso|ol[aá],? (moradores|cond[oô]minos|pessoal)|bom dia,? (moradores|cond[oô]minos|pessoal|prezad))|gostaria de (informar|comunicar|avisar)|vimos (por meio|informar)/i;
 // Foto/vídeo/PDF cuja legenda é um documento (edital, convocação, comunicado, circular, ata, prestação de contas…)
@@ -415,6 +425,16 @@ async function processarVisitaAgora(chat, condoKey, msg) {
   if (evento !== 'nenhum' && !temPresenca(msg.text)) {
     console.log(`[visita] ignorada (sem sinal de presença) ${vistoriador} em ${chat.condo_name || condoKey}: ${String(msg.text).slice(0, 80)}`);
     evento = 'nenhum';
+  }
+  // RESPONDER A MORADOR NÃO É IR AO CONDOMÍNIO (14/12/2026, Leandro no Ipê): sem ida aberta, uma mensagem que é resposta a alguém
+  // (citou a mensagem ou cumprimenta uma pessoa pelo nome) só abre ida se disser com todas as letras que está/esteve no local.
+  // Palavras como "verifiquei", "funcionando", "ok", "finalizado" servem para quem está respondendo de longe.
+  if (evento !== 'nenhum' && !aberta && !PRESENCA_FORTE.test(msg.text)) {
+    const ehResposta = !!msg.quotedId || respostaAPessoa(msg.text);
+    if (ehResposta || (evento === 'durante' && !IDA_FEITA.test(msg.text))) {
+      console.log(`[visita] ignorada (resposta/relato sem dizer que está no local) ${vistoriador} em ${chat.condo_name || condoKey}: ${String(msg.text).slice(0, 80)}`);
+      evento = 'nenhum';
+    }
   }
   if (evento !== 'nenhum' && !msg.equipe && conhecido) await aprenderVistoriador(msg, vistoriador);
   const nome = chat.condo_name || condoKey;
