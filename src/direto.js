@@ -13,7 +13,7 @@ const MAX_HORA = () => Number(process.env.DIRETO_MAX_HORA || 6);
 export const SENSIVEL = /(inadimpl|d[eé]bito|d[ií]vida|devendo|protesto|negativ|advogad|jur[ií]dic|processo|justi[cç]a|procon|pol[ií]cia|boletim de ocorr|amea[cç]|agress|ass[eé]dio|furto|roubo|assalt|invas[aã]o|acidente|ferid|morte|faleceu|inc[eê]ndio|trocar de administradora|destitui|multa|advert[eê]ncia|notifica[cç][aã]o|indeniza|preju[ií]zo|ressarc)/i;
 
 // promessa que a IA não pode fazer sozinha (agendar, técnico vai, visita na unidade, diagnóstico): segura como sugestão
-export const PROMESSA = /(\b(vou|irei|vamos|iremos)\s+(agendar|marcar|enviar (um|o) t[eé]cnico)|agendar a (verifica[cç][aã]o|visita)|agendaremos|defini[cç][aã]o sobre a visita|o t[eé]cnico (ir[aá]|vai|estar[aá]|comparecer[aá])|vistoria espec[ií]fica|no seu aparelho|mau contato|na pr[oó]pria placa|o seu caso [eé] o [uú]nico)/i;
+export const PROMESSA = /(\b(vou|irei|vamos|iremos)\s+(agendar|marcar|enviar (um|o) t[eé]cnico)|agendar a (verifica[cç][aã]o|visita)|agendaremos|defini[cç][aã]o sobre a visita|o t[eé]cnico (ir[aá]|vai|estar[aá]|comparecer[aá])|vistoria espec[ií]fica|no seu aparelho|mau contato|na pr[oó]pria placa|o seu caso [eé] o [uú]nico|\b(estou|estamos)\s+(verificando|em contato|cobrando|tratando|acompanhando junto)|em contato (direto )?com (a|o|os|as)?\s*(equipe t[eé]cnica|concession[aá]ria|empresa|t[eé]cnicos?|copasa|cemig)|cobrando (prioridade|urg[eê]ncia|a empresa|o t[eé]cnico)|\bj[aá] (acionei|acionamos|contatei|contatamos|solicitei|solicitamos|abri|abrimos) )/i;
 
 export async function condosDiretos() { return getList('resposta_direta'); }
 export async function diretoLigado(chat) {
@@ -25,9 +25,27 @@ export async function diretoLigado(chat) {
 async function assinatura() {
   return (await getSetting('direto_assinatura', 'Ana')) || 'Ana';
 }
-export async function formatarDireto(texto) {
-  const corpo = String(texto || '').replace(/\r/g, '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
-    .filter((l) => !/^(att|atenciosamente|abs|abraços?)[.,!]*$/i.test(l) && !/alpha (administradora|condom[ií]nios)/i.test(l)).join('\n\n');
+// Conversa em andamento: a IA já escreveu neste grupo há menos de 1 hora. Aí não se repete "Tudo bem?" nem a saudação do horário
+// (ficava chato: duas mensagens seguidas começando "Boa tarde Fulano, Tudo bem?"). Garantido aqui no código, não só na instrução.
+export async function conversaEmAndamento(jid, minutos = 60) {
+  const r = await pool.query(`SELECT 1 FROM messages WHERE chat_jid = $1 AND author_name = 'Assistente virtual (IA)' AND ts > now() - ($2 || ' minutes')::interval LIMIT 1`, [jid, String(minutos)]);
+  return r.rows.length > 0;
+}
+export async function formatarDireto(texto, { continuacao = false } = {}) {
+  let linhas = String(texto || '').replace(/\r/g, '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
+    .filter((l) => !/^(att|atenciosamente|abs|abraços?)[.,!]*$/i.test(l) && !/alpha (administradora|condom[ií]nios)/i.test(l));
+  if (continuacao) {
+    linhas = linhas.filter((l) => !/^tudo bem\s*\?$/i.test(l));
+    if (linhas.length > 1) {
+      const m = linhas[0].match(/^(bom dia|boa tarde|boa noite)[,!.]?\s*(.*)$/i);
+      if (m) {
+        const resto = m[2].replace(/[,.!\s]+$/, '');
+        if (!resto || /^(prezad|pessoal|a todos|moradores)/i.test(resto)) linhas.shift();   // "Boa tarde," sozinho: sai
+        else linhas[0] = `${resto},`;                                                          // "Boa tarde Felipe," → "Felipe,"
+      }
+    }
+  }
+  const corpo = linhas.join('\n\n');
   // toda resposta no grupo termina colocando-se à disposição (pedido do Luiz)
   const fecho = /(à|a) disposi[çc][ãa]o/i.test(corpo) ? '' : '\n\nPermaneço à disposição.';
   return `${corpo}${fecho}\n\nAtt\n\n${await assinatura()}\n*Alpha Administradora*`;
@@ -42,7 +60,7 @@ export async function tentarRespostaDireta(chat, novas, a) {
   if (a.envio_direto.pode !== true) return segura(a.envio_direto.motivo || 'a IA não teve segurança para responder sozinha');
   const texto = novas.map((m) => m.text).join('\n');
   if (SENSIVEL.test(texto) || SENSIVEL.test(a.sugestao)) return segura('assunto sensível (cobrança, jurídico, segurança, multa ou conflito): só com a equipe');
-  if (PROMESSA.test(a.sugestao)) return segura('a resposta prometia agendamento/visita ou dava diagnóstico técnico: revisar antes de enviar');
+  if (PROMESSA.test(a.sugestao)) return segura('a resposta prometia algo ou afirmava uma providência que eu não tomei (contato com empresa/concessionária, agendamento, diagnóstico): revisar antes de enviar');
   if (a.categoria === 'financeiro' && /(unidade|apto|apartamento|meu boleto|minha taxa|valor)/i.test(texto)) return segura('assunto financeiro de uma unidade: responder no privado');
   // alguém da equipe respondeu enquanto a IA pensava?
   const ultimaTs = new Date(novas[novas.length - 1].ts).getTime();
@@ -52,7 +70,7 @@ export async function tentarRespostaDireta(chat, novas, a) {
   const n = (await pool.query(`SELECT COUNT(*)::int n FROM messages WHERE chat_jid = $1 AND author_name = $2 AND ts > now() - interval '1 hour'`, [chat.jid, 'Assistente virtual (IA)'])).rows[0].n;
   if (n >= MAX_HORA()) return segura(`limite de ${MAX_HORA()} respostas por hora neste grupo`);
 
-  const msg = await formatarDireto(a.sugestao);
+  const msg = await formatarDireto(a.sugestao, { continuacao: await conversaEmAndamento(chat.jid) });
   const r = await sendText(chat.jid, msg);
   const id = r?.key?.id;
   if (!id) return segura('o envio falhou no WhatsApp');
@@ -136,7 +154,7 @@ export async function retornoCortesia(chat, novas, historico) {
     await sendToSuggestionGroup(`⏸️ *${chat.condo_name || chat.condo_key}:* ${novas[0].author_name || 'morador'} respondeu ("${truncate(texto, 200)}") e eu não respondi sozinha porque meu texto prometia algo ou tocava em assunto sensível. Sugestão para revisar:\n\n${truncate(String(r.texto), 900)}`).catch(() => {});
     return { enviado: false };
   }
-  const msg = await formatarDireto(r.texto);
+  const msg = await formatarDireto(r.texto, { continuacao: true });
   const env = await sendText(chat.jid, msg);
   const id = env?.key?.id;
   if (!id) return { enviado: false };
