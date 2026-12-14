@@ -168,19 +168,39 @@ export async function enviarDiario(tipo, { so = null } = {}) {
   return n;
 }
 
-// De hora em hora (12h às 17h, segunda a sexta), no grupo geral: quais condomínios ainda faltam vistoriar na semana, por responsável.
-// Às 18h não manda de novo, porque o resumo do dia já traz a mesma lista. Desligar: !diario faltando desligar
+// SEXTA-FEIRA, de hora em hora (12h às 17h): quais condomínios ainda faltam vistoriar na semana — lista geral no grupo geral e,
+// vistoriador por vistoriador, a lista de cada um no grupo dele. Às 18h não repete: os resumos do dia já trazem a lista.
+// De segunda a quinta não há lembrete de hora em hora: a lista vai só no resumo do fim do dia, no grupo geral. Desligar: !diario faltando desligar
 export function textoFaltando(d) {
   const agora = new Date();
   const tot = d.pessoas.reduce((t, p) => t + p.total, 0), feitas = d.pessoas.reduce((t, p) => t + p.feitas, 0);
   return `⏰ *Vistorias da semana — ${hora(agora)}* · ${ds(agora)} ${dm(agora)}\n` +
     `✅ ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam *${tot - feitas}*` + faltando(d);
 }
-export async function enviarFaltando() {
+// lembrete de um vistoriador: só os condomínios dele que ainda faltam
+export function textoFaltandoPessoa(p) {
+  const agora = new Date();
+  const ord = [...p.pendentes].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR'));
+  return `⏰ *${p.nome}, vistorias da semana — ${hora(agora)}*\n` +
+    `✅ ${p.feitas} de ${p.total} (${pct(p.feitas, p.total)}%) · faltam *${p.pendentes.length}*\n\n` +
+    `📅 *Ainda falta vistoriar*\n${ord.map((n) => `• ${n}`).join('\n')}`;
+}
+// Envia a lista geral no grupo geral e, vistoriador por vistoriador, a lista de cada um no grupo dele (só quem ainda tem pendência).
+export async function enviarFaltando({ individuais = true } = {}) {
+  const d = await dadosDia();
   const g = await grupoGeral();
-  if (!g) return null;
-  await sendText(g.jid, textoFaltando(await dadosDia()));
-  return g.name;
+  if (g) await sendText(g.jid, textoFaltando(d));
+  let n = 0;
+  if (individuais) {
+    const grupos = await gruposPessoas(d.pessoas.map((p) => p.nome));
+    for (const p of d.pessoas) {
+      const gp = grupos[normalize(p.nome)];
+      if (!gp || !p.pendentes.length) continue;
+      await sendText(gp.jid, textoFaltandoPessoa(p));
+      n++;
+    }
+  }
+  return g ? `${g.name}${individuais ? ` + ${n} vistoriador(es)` : ''}` : (n ? `${n} vistoriador(es)` : null);
 }
 
 export async function rodarDiario() {
@@ -197,7 +217,7 @@ export async function rodarDiario() {
   }
   // lembrete de hora em hora do que falta (12h, 13h, ... até a hora anterior ao resumo do fim do dia)
   const h = x.getUTCHours();
-  if (h >= 12 && h * 60 < ht * 60 + mt && x.getUTCMinutes() < 10 && (await getSetting('diario_faltando', 'sim')) !== 'nao' && (await getSetting('diario_f_ultimo')) !== `${dia}-${h}`) {
+  if (dow === 5 && h >= 12 && h * 60 < ht * 60 + mt && x.getUTCMinutes() < 10 && (await getSetting('diario_faltando', 'sim')) !== 'nao' && (await getSetting('diario_f_ultimo')) !== `${dia}-${h}`) {
     await setSetting('diario_f_ultimo', `${dia}-${h}`);
     console.log(`[diário] faltando ${h}h: ${await enviarFaltando()}`);
   }
