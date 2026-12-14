@@ -168,6 +168,21 @@ export async function enviarDiario(tipo, { so = null } = {}) {
   return n;
 }
 
+// De hora em hora (12h às 17h, segunda a sexta), no grupo geral: quais condomínios ainda faltam vistoriar na semana, por responsável.
+// Às 18h não manda de novo, porque o resumo do dia já traz a mesma lista. Desligar: !diario faltando desligar
+export function textoFaltando(d) {
+  const agora = new Date();
+  const tot = d.pessoas.reduce((t, p) => t + p.total, 0), feitas = d.pessoas.reduce((t, p) => t + p.feitas, 0);
+  return `⏰ *Vistorias da semana — ${hora(agora)}* · ${ds(agora)} ${dm(agora)}\n` +
+    `✅ ${feitas} de ${tot} (${pct(feitas, tot)}%) · faltam *${tot - feitas}*` + faltando(d);
+}
+export async function enviarFaltando() {
+  const g = await grupoGeral();
+  if (!g) return null;
+  await sendText(g.jid, textoFaltando(await dadosDia()));
+  return g.name;
+}
+
 export async function rodarDiario() {
   const x = br(new Date());
   const dow = x.getUTCDay();
@@ -179,6 +194,12 @@ export async function rodarDiario() {
   if (min >= hm * 60 + mm && min < 12 * 60 && !(await getSetting(`diario_m_${dia}`))) {
     await setSetting(`diario_m_${dia}`, '1');
     console.log(`[diário] manhã: ${await enviarDiario('manha')} grupo(s)`);
+  }
+  // lembrete de hora em hora do que falta (12h, 13h, ... até a hora anterior ao resumo do fim do dia)
+  const h = x.getUTCHours();
+  if (h >= 12 && h * 60 < ht * 60 + mt && x.getUTCMinutes() < 10 && (await getSetting('diario_faltando', 'sim')) !== 'nao' && (await getSetting('diario_f_ultimo')) !== `${dia}-${h}`) {
+    await setSetting('diario_f_ultimo', `${dia}-${h}`);
+    console.log(`[diário] faltando ${h}h: ${await enviarFaltando()}`);
   }
   if (min >= ht * 60 + mt && !(await getSetting(`diario_t_${dia}`))) {
     await setSetting(`diario_t_${dia}`, '1');
