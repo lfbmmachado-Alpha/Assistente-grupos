@@ -22,7 +22,7 @@ export async function diretoLigado(chat) {
 }
 
 async function assinatura() {
-  return (await getSetting('direto_assinatura', 'Assistente virtual')) || 'Assistente virtual';
+  return (await getSetting('direto_assinatura', 'Zinho')) || 'Zinho';
 }
 export async function formatarDireto(texto) {
   const corpo = String(texto || '').replace(/\r/g, '').split(/\n+/).map((l) => l.trim()).filter(Boolean)
@@ -79,7 +79,7 @@ export async function ligarDireto(condoKey, ligar) {
 // O morador respondeu à IA ("já resolveu, o portão abriu", "obrigada", "ok, vou testar"): a análise normal diz que não precisa
 // de atenção, mas quem atende bem não deixa a pessoa falando sozinha. Nos grupos com resposta direta, a IA agradece o retorno
 // e fecha o assunto com educação, no jeito do funcionário de referência (Leandro), e avisa a equipe do que mudou.
-const INSTR_CORTESIA = `Você é o assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você respondeu a um morador há pouco
+const INSTR_CORTESIA = `Você é o Zinho, assistente da Alpha Administradora, num grupo de WhatsApp de condomínio. Você respondeu a um morador há pouco
 e ele(a) acabou de escrever de volta. Decida se cabe uma resposta curta de cortesia e escreva-a.
 RESPONDA (responder: true) quando a pessoa: avisar que o problema se resolveu; agradecer; dar a informação que você pediu; confirmar um teste;
 disser que vai fazer o que você orientou. Quem atende bem sempre dá retorno a quem deu retorno.
@@ -163,7 +163,7 @@ export async function cancelarInsistencia(jid) {
   if (f.some((x) => x.jid === jid)) await setSetting('direto_insistencias', JSON.stringify(f.filter((x) => x.jid !== jid)));
 }
 
-const INSTR_INSISTIR = `Você é o assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Você fez uma pergunta ou pediu um teste
+const INSTR_INSISTIR = `Você é o Zinho, assistente da Alpha Administradora, num grupo de WhatsApp de condomínio. Você fez uma pergunta ou pediu um teste
 a um morador e NINGUÉM respondeu. Escreva UMA mensagem curta, muito educada, agora dirigida a TODOS os moradores, perguntando se alguém pode
 fazer o teste ou confirmar a situação, para a administradora saber se precisa acionar a manutenção.
 Formato: "Prezados moradores," / linha em branco / "<Bom dia|Boa tarde|Boa noite conforme o HORÁRIO>" / linha em branco / corpo em 2 ou 3 frases.
