@@ -13,7 +13,7 @@ const MAX_HORA = () => Number(process.env.DIRETO_MAX_HORA || 6);
 export const SENSIVEL = /(inadimpl|d[eé]bito|d[ií]vida|devendo|protesto|negativ|advogad|jur[ií]dic|processo|justi[cç]a|procon|pol[ií]cia|boletim de ocorr|amea[cç]|agress|ass[eé]dio|furto|roubo|assalt|invas[aã]o|acidente|ferid|morte|faleceu|inc[eê]ndio|trocar de administradora|destitui|multa|advert[eê]ncia|notifica[cç][aã]o|indeniza|preju[ií]zo|ressarc)/i;
 
 // promessa que a IA não pode fazer sozinha (agendar, técnico vai, visita na unidade, diagnóstico): segura como sugestão
-export const PROMESSA = /(\b(vou|irei|vamos|iremos)\s+(agendar|marcar|enviar (um|o) t[eé]cnico)|agendar a (verifica[cç][aã]o|visita)|agendaremos|defini[cç][aã]o sobre a visita|o t[eé]cnico (ir[aá]|vai|estar[aá]|comparecer[aá])|vistoria espec[ií]fica|no seu aparelho|mau contato|na pr[oó]pria placa|o seu caso [eé] o [uú]nico|\b(estou|estamos)\s+(verificando|em contato|cobrando|tratando|acompanhando junto)|em contato (direto )?com (a|o|os|as)?\s*(equipe t[eé]cnica|concession[aá]ria|empresa|t[eé]cnicos?|copasa|cemig)|cobrando (prioridade|urg[eê]ncia|a empresa|o t[eé]cnico)|\bj[aá] (acionei|acionamos|contatei|contatamos|solicitei|solicitamos|abri|abrimos) )/i;
+export const PROMESSA = /(\b(vou|irei|vamos|iremos)\s+(agendar|marcar|enviar (um|o) t[eé]cnico)|agendar a (verifica[cç][aã]o|visita)|agendaremos|defini[cç][aã]o sobre a visita|o t[eé]cnico (ir[aá]|vai|estar[aá]|comparecer[aá])|vistoria espec[ií]fica|no seu aparelho|mau contato|na pr[oó]pria placa|o seu caso [eé] o [uú]nico|\b(estou|estamos)\s+(em contato|cobrando|tratando com|acompanhando junto)|verificando[^.\n]{0,60}(concession[aá]ria|copasa|cemig|empresa|t[eé]cnic)|em contato (direto )?com (a|o|os|as)?\s*(equipe t[eé]cnica|concession[aá]ria|empresa|t[eé]cnicos?|copasa|cemig)|cobrando (prioridade|urg[eê]ncia|a empresa|o t[eé]cnico)|\bj[aá] (acionei|acionamos|contatei|contatamos|solicitei|solicitamos|abri|abrimos) )/i;
 
 export async function condosDiretos() { return getList('resposta_direta'); }
 export async function diretoLigado(chat) {
@@ -268,5 +268,76 @@ export async function avisarChamado(chat, { resumo, acao, texto }) {
   for (const k of Object.keys(mapa)) if (Date.now() - new Date(mapa[k]).getTime() > 24 * 3600 * 1000) delete mapa[k];
   mapa[chave] = new Date().toISOString();
   await setSetting('direto_chamados_enviados', JSON.stringify(mapa));
+  await iniciarAcompanhamento(chat, assunto, resumo).catch(() => {});
   return !!g;
+}
+
+
+// ---------- acompanhamento: dar retorno mesmo sem novidade ----------
+// Pedido do Luiz (14/12/2026): morador fica carente de retorno. Enquanto um problema confirmado (chamado avisado à equipe) segue
+// sem atualização, a IA volta ao grupo de tempos em tempos (padrão 60 min; !direto acompanhar N) para dizer, com verdade, que segue
+// acompanhando e que ainda não há novidade. Para quando: a equipe escreve no grupo, alguém avisa que resolveu, ou depois de 3 retornos
+// (aí avisa a equipe). Não escreve entre 22h e 7h.
+async function filaAcomp() { try { return JSON.parse(await getSetting('direto_acompanhamentos', '[]')) || []; } catch { return []; } }
+export async function iniciarAcompanhamento(chat, assunto, resumo) {
+  const f = (await filaAcomp()).filter((x) => !(x.jid === chat.jid && x.assunto === assunto));
+  const agora = new Date().toISOString();
+  f.push({ jid: chat.jid, condo_key: chat.condo_key, condo_name: chat.condo_name, kind: chat.kind, assunto, resumo: String(resumo || '').slice(0, 300), aberto: agora, ultimo: agora, n: 0 });
+  await setSetting('direto_acompanhamentos', JSON.stringify(f.slice(-40)));
+}
+
+const INSTR_ACOMPANHAR = `Você é a assistente virtual da Alpha Administradora num grupo de WhatsApp de condomínio. Há um problema confirmado no condomínio,
+a equipe da Alpha foi avisada e AINDA NÃO HÁ ATUALIZAÇÃO. Os moradores estão esperando e precisam de retorno, mesmo que seja para dizer que ainda não
+há novidade. Leia a conversa desde a abertura e decida:
+- "resolvido": true se algum morador ou alguém da equipe já disse que voltou/normalizou/foi resolvido (aí não escreva nada);
+- senão, escreva UMA mensagem curta para todos, começando por "Pessoal," ou "Prezados moradores,", dizendo com simplicidade que você segue acompanhando
+  de perto, que ainda não tivemos atualização sobre <o problema>, e que avisa por aqui assim que houver novidade. Se alguém cobrou ou reclamou da
+  demora, reconheça o incômodo concreto em meia frase (sem exagero). Varie a redação em relação às suas mensagens anteriores na conversa: não repita
+  a mesma frase. No máximo 3 frases.
+Só diga a verdade: você acompanha o grupo e a equipe foi avisada. NÃO diga que falou com concessionária, técnico ou empresa, NÃO dê prazo, causa nem previsão
+que não esteja escrita na conversa por alguém da equipe. Sem "Tudo bem?", sem emojis, sem assinatura (o sistema acrescenta).
+Responda SOMENTE JSON: {"resolvido": true|false, "texto": "..."}`;
+
+export async function rodarAcompanhamentos() {
+  const fila = await filaAcomp();
+  if (!fila.length) return;
+  const min = Number(await getSetting('direto_acompanhar_min', '60'));
+  if (!(min > 0)) return;
+  const resto = [];
+  for (const it of fila) {
+    try {
+      const chat = { jid: it.jid, condo_key: it.condo_key, condo_name: it.condo_name, kind: it.kind };
+      if (Date.now() - new Date(it.aberto).getTime() > 12 * 3600 * 1000) continue;       // passou de 12 h: encerra
+      if (!(await diretoLigado(chat))) continue;
+      const desde = (await pool.query(`SELECT ts, text, author_name, from_me FROM messages WHERE chat_jid = $1 AND ts > $2 ORDER BY ts`, [it.jid, it.aberto])).rows;
+      if (desde.some((m) => m.from_me && m.author_name !== NOME_IA)) continue;              // a equipe entrou no grupo: ela conduz
+      // se a própria IA escreveu há pouco (respondeu a uma cobrança, por exemplo), conta o tempo a partir daí
+      const minhas = desde.filter((m) => m.author_name === NOME_IA);
+      const ref = Math.max(new Date(it.ultimo).getTime(), minhas.length ? new Date(minhas[minhas.length - 1].ts).getTime() : 0);
+      if (Date.now() - ref < min * 60000) { resto.push(it); continue; }
+      const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
+      if (h < 7 || h >= 22) { resto.push(it); continue; }
+      if (it.n >= 3) {
+        await sendToSuggestionGroup(`🔔 *${it.condo_name || it.condo_key}:* já dei 3 retornos no grupo sobre "${it.assunto}" e continuo sem atualização da equipe. Os moradores seguem aguardando.`);
+        continue;
+      }
+      const { gerarJSON } = await import('./gemini.js');
+      const { textoPersona } = await import('./persona.js');
+      const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
+      const r = await gerarJSON(INSTR_ACOMPANHAR + (await textoPersona({ direto: true })),
+        `HORÁRIO: ${agora}\nCONDOMÍNIO: ${it.condo_name || ''}\nPROBLEMA: ${it.assunto} — ${it.resumo}\nABERTO HÁ: ${Math.round((Date.now() - new Date(it.aberto).getTime()) / 60000)} minutos\n\nCONVERSA DESDE A ABERTURA:\n` +
+        (desde.slice(-25).map((m) => `${m.author_name === NOME_IA ? 'VOCÊ (assistente)' : m.author_name || 'Morador'}: ${String(m.text).slice(0, 500)}`).join('\n') || '(ninguém escreveu)'),
+        { tarefa: 'Resposta direta (retorno ao morador)' });
+      if (r?.resolvido) continue;
+      if (!r?.texto || String(r.texto).length < 20 || SENSIVEL.test(r.texto) || PROMESSA.test(r.texto)) { resto.push({ ...it, ultimo: new Date().toISOString() }); continue; }
+      const msg = await formatarDireto(r.texto, { continuacao: true });
+      const env = await sendText(it.jid, msg);
+      const id = env?.key?.id;
+      if (!id) { resto.push(it); continue; }
+      await saveMessage({ id, chatJid: it.jid, ts: new Date(), authorJid: null, authorName: NOME_IA, fromMe: true, kind: it.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
+      resto.push({ ...it, ultimo: new Date().toISOString(), n: it.n + 1 });
+      await sendToSuggestionGroup(`🤖🕐 *Retorno sem novidade (${it.n + 1}/3) — ${it.condo_name || it.condo_key}*\nAssunto: ${it.assunto}\n\n💬 ${truncate(msg, 700)}\n\n_Quando houver atualização, escrevam no grupo do condomínio que eu paro de repetir._`);
+    } catch (e) { console.error('[direto] acompanhamento', e.message); resto.push(it); }
+  }
+  await setSetting('direto_acompanhamentos', JSON.stringify(resto));
 }

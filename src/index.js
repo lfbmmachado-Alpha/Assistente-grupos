@@ -97,6 +97,7 @@ setInterval(rodarAprendizado, 3 * 3600 * 1000);
 // Vistorias: na sexta às 12h envia os condomínios pendentes da semana
 setInterval(() => alertaSemanal().catch((e) => console.error('[visita]', e.message)), 60 * 1000);
 // Envios programados (ex.: relatório do Kesse no grupo dele às 19h)
+setInterval(() => import('./direto.js').then((D) => D.rodarAcompanhamentos()).catch((e) => console.error('[direto]', e.message)), 60 * 1000);
 setInterval(() => import('./direto.js').then((D) => D.rodarInsistencias()).catch((e) => console.error('[direto]', e.message)), 60 * 1000);
 setInterval(() => rodarEnvios().catch((e) => console.error('[envio]', e.message)), 60 * 1000);
 // leituras: aviso da semana (segunda 07:30) e resumo diário (17:30) nos grupos dos líderes

@@ -309,6 +309,12 @@ export async function handleCommand(msg, suggestionGroup) {
         await reply(`⏱️ Nos grupos com resposta direta, espero *${n} segundos* depois da última mensagem do morador antes de responder.`);
         return true;
       }
+      if (sub === 'acompanhar' && /^\d+$/.test(nomeC)) {
+        const n = Math.min(480, Number(nomeC));
+        await setSetting('direto_acompanhar_min', String(n));
+        await reply(n ? `🕐 Com problema confirmado e sem atualização, volto ao grupo a cada *${n} minutos* para dizer que sigo acompanhando (até 3 vezes; depois aviso aqui).` : '🕐 Não dou mais retorno periódico sem novidade.');
+        return true;
+      }
       if (sub === 'insistir' && /^\d+$/.test(nomeC)) {
         const n = Math.min(240, Number(nomeC));
         await setSetting('direto_insistir_min', String(n));
@@ -349,7 +355,7 @@ export async function handleCommand(msg, suggestionGroup) {
       const l = await D.condosDiretos();
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
-      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
+      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto acompanhar 60 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
       return true;
     }
 
