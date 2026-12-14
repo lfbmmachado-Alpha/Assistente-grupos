@@ -6,6 +6,7 @@
 import { getSetting, setSetting, saveMessage, recentMessages, pool } from './db.js';
 import { sendText } from './evolution.js';
 import { getList, sendToSuggestionGroup, truncate } from './util.js';
+import { normalize } from './groups.js';
 
 const MAX_HORA = () => Number(process.env.DIRETO_MAX_HORA || 6);
 // assuntos em que a IA nunca responde sozinha, mesmo com o condomínio ligado
@@ -139,6 +140,7 @@ export async function retornoCortesia(chat, novas, historico) {
   const id = env?.key?.id;
   if (!id) return { enviado: false };
   await saveMessage({ id, chatJid: chat.jid, ts: new Date(), authorJid: null, authorName: NOME, fromMe: true, kind: chat.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
+  if (/acionar|verificar/i.test(String(r.para_equipe || ''))) await avisarChamado(chat, { resumo: r.para_equipe, acao: '', texto }).catch(() => {});
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(
     `🤖✅ *Dei retorno no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${novas[0].author_name || 'Morador'}:*\n${truncate(texto, 400)}\n\n💬 *Minha resposta:*\n${truncate(msg, 900)}` +
@@ -192,6 +194,7 @@ export async function rodarInsistencias() {
       const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: '2-digit', hour12: false }));
       if (h < 7 || h >= 22) { resto.push(it); continue; } // de madrugada não insiste; tenta de manhã
       if (it.fase >= 2) {
+        await avisarChamado(chat, { resumo: 'Perguntei no grupo duas vezes e ninguém respondeu sobre o problema relatado.', acao: 'Verificar com o zelador/portaria ou no local.', texto: (await recentMessages(it.jid, 6)).map((m) => m.text).join(' ') }).catch(() => {});
         await sendToSuggestionGroup(`🔔 *${it.condo_name || it.condo_key}:* perguntei no grupo duas vezes e ninguém respondeu. Vale alguém da equipe verificar (ligar para o zelador/portaria ou passar no local).`);
         continue;
       }
@@ -213,4 +216,37 @@ export async function rodarInsistencias() {
     } catch (e) { console.error('[direto] insistência', e.message); }
   }
   await setSetting('direto_insistencias', JSON.stringify(resto));
+}
+
+
+// ---------- chamado para a equipe verificar (grupo "Falando com a Cheru") ----------
+// Nos condomínios com resposta direta, quando há algo que a equipe precisa verificar ou acionar, a IA avisa o grupo da equipe.
+// Grupo configurável: !direto chamados = Nome do grupo. Não repete o mesmo assunto do mesmo condomínio em menos de 3 horas.
+async function grupoChamados() {
+  const nome = await getSetting('direto_grupo_chamados', 'Falando com a Cheru');
+  const alvo = normalize(nome);
+  const chats = (await pool.query(`SELECT jid, name FROM chats WHERE jid LIKE '%@g.us'`)).rows;
+  return chats.find((c) => normalize(c.name || '') === alvo) || chats.find((c) => normalize(c.name || '').includes(alvo)) || null;
+}
+const ASSUNTO = [['portão', /port[aã]o|garagem|controle/i], ['interfone', /interfone/i], ['elevador', /elevador/i], ['água', /[aá]gua|vazamento|infiltra/i],
+  ['energia', /luz|energia|disjuntor/i], ['gás', /g[aá]s\b/i]];
+export async function avisarChamado(chat, { resumo, acao, texto }) {
+  if (!(await diretoLigado(chat))) return false;
+  const base = `${resumo || ''} ${acao || ''} ${texto || ''}`;
+  const assunto = (ASSUNTO.find(([, re]) => re.test(base)) || ['geral'])[0];
+  let mapa = {};
+  try { mapa = JSON.parse(await getSetting('direto_chamados_enviados', '{}')) || {}; } catch {}
+  const chave = `${chat.condo_key}|${assunto}`;
+  if (mapa[chave] && Date.now() - new Date(mapa[chave]).getTime() < 3 * 3600 * 1000) return false;
+  const msg = `🔧 *Chamado para verificar — ${chat.condo_name || chat.condo_key}*\n\n` +
+    `📌 ${String(resumo || '').trim() || truncate(texto || '', 300)}` +
+    (acao ? `\n\n🛠️ *O que fazer:* ${String(acao).trim()}` : '') +
+    `\n\n_Aviso automático do Zinho (grupo do condomínio)._`;
+  const g = await grupoChamados();
+  if (g) await sendText(g.jid, msg);
+  else await sendToSuggestionGroup(`${msg}\n\n⚠️ Não achei o grupo de chamados ("${await getSetting('direto_grupo_chamados', 'Falando com a Cheru')}"). Estou nele? Para trocar: !direto chamados = Nome do grupo`);
+  for (const k of Object.keys(mapa)) if (Date.now() - new Date(mapa[k]).getTime() > 24 * 3600 * 1000) delete mapa[k];
+  mapa[chave] = new Date().toISOString();
+  await setSetting('direto_chamados_enviados', JSON.stringify(mapa));
+  return !!g;
 }

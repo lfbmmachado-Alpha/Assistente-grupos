@@ -187,8 +187,13 @@ Responda SOMENTE JSON:
   "acao_interna": "o que a equipe da Alpha precisa FAZER para resolver de fato, em até 3 passos curtos, dizendo quem (responsável do dossiê). Vazio se não houver nada a fazer.",
   "nota_interna": "o que só o Luiz deve saber: risco, cuidado, pendência vencida, contradição com o que já foi dito. Vazio se nada.",
   "falta_saber": "informação que NÃO existe no material e que, se a Alpha cadastrasse, faria a IA resolver esse tipo de caso sozinha. Uma frase, ou vazio.",
-  "envio_direto": {"pode": true|false, "motivo": "por que não, em uma frase (vazio se pode)"}
+  "envio_direto": {"pode": true|false, "motivo": "por que não, em uma frase (vazio se pode)"},
+  "chamado": {"abrir": true|false, "resumo": "o que precisa ser verificado/acionado, onde, e quem relatou (primeiros nomes), em uma ou duas frases"}
 }
+"chamado" responde: existe AGORA algo que a equipe da Alpha precisa VERIFICAR no condomínio ou ACIONAR (empresa de manutenção, zelador, síndico)?
+"abrir": true quando o problema está confirmado (segundo relato, foto/vídeo, ou vários moradores), quando há risco (pessoa presa, portão aberto,
+vazamento, falta geral de água/luz/gás) ou quando só se resolve com alguém indo ou ligando. "abrir": false enquanto se aguarda o teste ou a
+segunda confirmação, em dúvida simples respondida, pedido de informação/documento, ou assunto já resolvido.
 "envio_direto" responde: esta resposta poderia ser enviada no grupo pela própria IA, SEM ninguém da Alpha revisar? Só "pode": true se TUDO for verdade:
 (1) cada fato da resposta está no material (nada suposto) ou é orientação geral marcada como tal; (2) não promete prazo, visita, serviço, valor nem decisão
 que dependa da equipe, do síndico ou de terceiros — pedir informação, pedir que outro morador teste, orientar um passo simples, informar o que já consta e
@@ -247,6 +252,7 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
     nota_interna: String(r.nota_interna || '').trim(),
     falta_saber: String(r.falta_saber || '').trim(),
     envio_direto: { pode: r.envio_direto?.pode === true, motivo: String(r.envio_direto?.motivo || '').trim() },
+    chamado: { abrir: r.chamado?.abrir === true, resumo: String(r.chamado?.resumo || '').trim() },
     usou: { dossie: !!dos, casos: casos.length, correcoes: corr.length },
   };
 }

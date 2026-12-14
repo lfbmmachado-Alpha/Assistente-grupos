@@ -314,6 +314,12 @@ export async function handleCommand(msg, suggestionGroup) {
         await reply(n ? `🔁 Se ninguém responder em *${n} minutos* ao que eu perguntei no grupo, pergunto uma vez ao grupo todo; se continuar em silêncio, aviso aqui.` : '🔁 Não insisto mais quando ninguém responde.');
         return true;
       }
+      if (sub === 'chamados') {
+        const g = args.slice(1).join(' ').replace(/^=\s*/, '').trim();
+        if (g) { await setSetting('direto_grupo_chamados', g); await reply(`🔧 Chamados para verificar vão para o grupo *${g}* (preciso estar nele).`); return true; }
+        await reply(`🔧 Chamados para verificar vão para: *${await getSetting('direto_grupo_chamados', 'Falando com a Cheru')}*.\nTrocar: !direto chamados = Nome do grupo`);
+        return true;
+      }
       if (sub === 'assinatura' && nomeC) { await setSetting('direto_assinatura', nomeC); await reply(`Assinatura das respostas diretas: "${nomeC}" + Alpha Administradora.`); return true; }
       if (sub === 'teste') {
         // !direto teste Nome — grupo de teste: a equipe escreve como se fosse morador (liga/desliga)
@@ -342,7 +348,7 @@ export async function handleCommand(msg, suggestionGroup) {
       const l = await D.condosDiretos();
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
-      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto parar · !direto voltar · !direto assinatura Texto`);
+      await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
       return true;
     }
 

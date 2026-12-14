@@ -319,6 +319,7 @@ export async function executarAnalise(chat, msgs) {
         a.acao_interna = r.acao_interna;
         a.falta_saber = r.falta_saber;
         a.envio_direto = r.envio_direto;
+        a.chamado = r.chamado;
         if (r.nota_interna) a.nota_interna = r.nota_interna;
         console.log(`[resolver] "${chat.name}" → dossiê ${r.usou.dossie ? 'sim' : 'não'}, ${r.usou.casos} caso(s) parecido(s), ${r.usou.correcoes} correção(ões)`);
       }
@@ -329,6 +330,11 @@ export async function executarAnalise(chat, msgs) {
   try {
     const { tentarRespostaDireta } = await import('./direto.js');
     const d = await tentarRespostaDireta(chat, novas, a);
+    // chamado que precisa de verificação: avisa o grupo da equipe (Falando com a Cheru), tenha a IA respondido sozinha ou não
+    if (a.chamado?.abrir) {
+      const { avisarChamado } = await import('./direto.js');
+      await avisarChamado(chat, { resumo: a.chamado.resumo || a.resumo, acao: a.acao_interna, texto: novas.map((m) => m.text).join(' ') }).catch((e) => console.error('[chamado]', e.message));
+    }
     if (d.enviado) { console.log(`[direto] "${chat.name}" → respondido no grupo`); return; }
     if (d.motivo) { a.nota_interna = `⏸️ Não respondi sozinha no grupo: ${d.motivo}.${a.nota_interna ? ` ${a.nota_interna}` : ''}`; console.log(`[direto] "${chat.name}" → segurou: ${d.motivo}`); }
   } catch (e) { console.error('[direto]', e.message); }
