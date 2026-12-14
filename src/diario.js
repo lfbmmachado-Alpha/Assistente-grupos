@@ -168,8 +168,8 @@ export async function enviarDiario(tipo, { so = null } = {}) {
   return n;
 }
 
-// SEXTA-FEIRA, de hora em hora (12h às 17h): quais condomínios ainda faltam vistoriar na semana — lista geral no grupo geral e,
-// vistoriador por vistoriador, a lista de cada um no grupo dele. Às 18h não repete: os resumos do dia já trazem a lista.
+// SEXTA-FEIRA, de hora em hora: quais condomínios ainda faltam vistoriar na semana — lista geral no grupo geral (12h às 17h) e,
+// vistoriador por vistoriador, a lista de cada um no grupo dele (14h, 15h, 16h e 17h). Às 18h não repete: os resumos do dia já trazem a lista.
 // De segunda a quinta não há lembrete de hora em hora: a lista vai só no resumo do fim do dia, no grupo geral. Desligar: !diario faltando desligar
 export function textoFaltando(d) {
   const agora = new Date();
@@ -219,7 +219,8 @@ export async function rodarDiario() {
   const h = x.getUTCHours();
   if (dow === 5 && h >= 12 && h * 60 < ht * 60 + mt && x.getUTCMinutes() < 10 && (await getSetting('diario_faltando', 'sim')) !== 'nao' && (await getSetting('diario_f_ultimo')) !== `${dia}-${h}`) {
     await setSetting('diario_f_ultimo', `${dia}-${h}`);
-    console.log(`[diário] faltando ${h}h: ${await enviarFaltando()}`);
+    // grupo geral: 12h às 17h · grupo de cada vistoriador: só 14h, 15h, 16h e 17h
+    console.log(`[diário] faltando ${h}h: ${await enviarFaltando({ individuais: h >= 14 })}`);
   }
   if (min >= ht * 60 + mt && !(await getSetting(`diario_t_${dia}`))) {
     await setSetting(`diario_t_${dia}`, '1');
