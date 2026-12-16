@@ -403,6 +403,7 @@ async function processarVisitaAgora(chat, condoKey, msg) {
        VALUES ($1,$2,$3,$4,'fotos no grupo',$5,$5,$6)`,
       [condoKey, chat.condo_name || condoKey, vistoriador, tipo, ts, msg.text]
     );
+    import('./alerta-leitura.js').then((A) => A.avisarLeituraNaVisita(chat.condo_name || condoKey, vistoriador, ts)).catch((e) => console.error('[leituras] alerta', e.message));
     console.log(`[visita] ENTRADA (fotos) ${vistoriador} em ${chat.condo_name || condoKey} ${hora(ts)} (${tipo})`);
     return 'entrada';
   }
@@ -450,6 +451,7 @@ async function processarVisitaAgora(chat, condoKey, msg) {
       [condoKey, nome, vistoriador, tipo, r.motivo || null, ts, txt]
     );
     console.log(`[visita] ENTRADA ${vistoriador} em ${nome} ${hora(ts)} (${tipo})`);
+    import('./alerta-leitura.js').then((A) => A.avisarLeituraNaVisita(nome, vistoriador, ts)).catch((e) => console.error('[leituras] alerta', e.message));
   } else if (evento === 'saida') {
     if (aberta) {
       await q(`UPDATE visitas SET saida = $2, saida_txt = $3, ultima_atividade = $2, saida_estimada = FALSE,

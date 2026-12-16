@@ -14,7 +14,7 @@ const dm = (d) => { const x = br(d); return `${String(x.getUTCDate()).padStart(2
 const ds = (d) => DIAS[br(d).getUTCDay()];
 
 // grupo do colaborador: o ligado à mão nas leituras, ou o grupo chamado "COND. <NOME>" / "Condominios <Nome>"
-async function gruposPessoas(nomes) {
+export async function gruposPessoas(nomes) {
   let manual = {};
   try { manual = JSON.parse(await getSetting('leituras_grupos', '{}')); } catch {}
   const chats = (await q(`SELECT jid, name, kind FROM chats WHERE jid LIKE '%@g.us'`)).rows;
@@ -134,7 +134,7 @@ function faltando(d) {
     com.map((p) => `👤 *${p.nome}* (${p.pendentes.length}): ${ord(p.pendentes).join(' · ')}`).join('\n');
 }
 
-async function grupoGeral() {
+export async function grupoGeral() {
   const nome = await getSetting('diario_grupo_geral', 'Falando com a Cheru');
   const chats = (await q(`SELECT jid, name, kind FROM chats WHERE jid LIKE '%@g.us'`)).rows;
   const alvo = normalize(nome);

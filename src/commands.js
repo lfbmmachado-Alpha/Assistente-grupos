@@ -945,8 +945,18 @@ export async function handleCommand(msg, suggestionGroup) {
         return grupos.find((x) => normalize(x.name || '') === alvo) || grupos.filter((x) => normalize(x.name || '').includes(alvo))[0];
       };
       const interno = (jid) => pool.query(`UPDATE chats SET kind = 'interno', condo_key = NULL, condo_name = NULL, manual = TRUE WHERE jid = $1`, [jid]);
+      if (sub === 'alerta') {
+        const a1 = normalize(args[1] || '');
+        if (a1 === 'ligar' || a1 === 'desligar') { await setSetting('alerta_leitura', a1 === 'ligar' ? 'sim' : 'nao'); await reply(`📏 Alerta de leitura pendente quando alguém chega ao condomínio: *${a1 === 'ligar' ? 'ligado' : 'desligado'}*.`); return true; }
+        const A = await import('./alerta-leitura.js');
+        const nomeC = args.slice(1).join(' ').trim();
+        if (nomeC) { const it = await A.leituraPendente(nomeC); await reply(it ? `📏 *${it.nome}*: leitura ${it.estado === 'atrasada' ? 'atrasada' : 'desta semana'} — se alguém chegar lá hoje, o alerta vai para o grupo da pessoa.` : `📏 ${nomeC}: sem leitura pendente agora (ou o condomínio não está no cadastro de leituras).`); return true; }
+        await reply(`📏 Alerta de leitura na vistoria: *${(await getSetting('alerta_leitura', 'sim')) === 'nao' ? 'desligado' : 'ligado'}*.\n!leituras alerta ligar · !leituras alerta desligar · !leituras alerta Nome do condomínio (confere se há leitura pendente)`);
+        return true;
+      }
       const AJUDA = '📏 *Leituras — comandos*\n' +
         '!leituras — situação da semana (todos os líderes)\n!leituras Janaina — só de um líder\n' +
+        '!leituras alerta ligar|desligar — avisar no grupo do vistoriador quando ele chega a um condomínio com leitura pendente\n' +
         '!leituras controle = Nome do grupo — grupo onde a equipe manda a lista de leituras feitas\n' +
         '!leituras grupo Carlos = COND. CARLOS — onde avisar cada responsável\n!leituras grupos — ver configuração\n!leituras responsaveis — quem cuida de cada condomínio\n!leituras responsavel Antares = Carlos — troca um\n' +
         '!leituras enviar [semana|dia] [Líder] — manda os avisos agora\n!leituras importar + lista colada abaixo\n!leituras reprocessar — relê a última lista do grupo de controle\n' +
