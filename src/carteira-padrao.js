@@ -14,10 +14,10 @@ export const CARTEIRA_PADRAO = {
     'Piemonte', 'Sagrada Família', 'Septmio Giorni', 'Silvania', 'Tangará', 'Topazio Imp.', 'Torino'],
   Ederson: ['Toscana'],
   Kesse: ['Juventino', 'Kanaã', 'Barão de Mauá', 'Correia de Almeida', 'Isabela', 'Lilia', 'Malibu', 'Orquideas', 'Ouro Preto', 'Palmares III', 'Queluz', 'Savoy',
-    'Serra do Capivari', 'Sol', 'Solar das Montanhas', 'Viena B', 'Viena D'],
+    'Serra do Capivari', 'Solar das Montanhas', 'Viena B', 'Viena D'],
   Janaína: ['Dona Eulinda', 'Iohana', 'Jefferson Maria', 'Ida Cristina', 'Ulysses'],
 };
 export const ORDEM_VISTORIADORES = ['Carlos', 'Nathan', 'Leandro', 'Samuel', 'Ederson', 'Kesse', 'Janaína'];
 
 // Condomínios que saíram da carteira (desativados também em bancos que já tinham a carteira carregada)
-export const SAIRAM = ['Belinha Ferrari', 'Meraki', 'Viena C', 'Maria Eustela'];
+export const SAIRAM = ['Belinha Ferrari', 'Meraki', 'Viena C'];

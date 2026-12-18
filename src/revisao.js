@@ -214,7 +214,7 @@ export async function limpeza1214() {
     `\n\nDaqui para frente, resposta a uma pessoa só conta como ida se disser que está ou esteve no local.`);
 }
 
-// 18/12/2026 (pedido do Luiz): Maria Eustela deixou de ser cliente (sai do quadro, das leituras e para de ser monitorado);
+// 18/12/2026 (pedido do Luiz): Maria Eustela deixou de ser cliente (sai do quadro e das leituras; o grupo continua sendo acompanhado);
 // Dona Eulinda, Iohana, Jefferson Maria, Ida Cristina e Ulysses passam do Kesse para a Janaína.
 export async function quadro1218() {
   const chave = 'quadro_20261218';
@@ -230,16 +230,7 @@ export async function quadro1218() {
   // 1) Maria Eustela sai
   const saiu = 'Maria Eustela';
   const r = await removerDaCarteira(saiu);
-  let monit = 'grupo não encontrado';
-  try {
-    const c = melhorCasamento(saiu, await listCondos());
-    if (c && normalize(c.condo_name || '').includes('eustela')) {
-      let ign = []; try { ign = JSON.parse(await getSetting('ignored_condos', '[]')); } catch {}
-      if (!ign.includes(c.condo_key)) ign.push(c.condo_key);
-      await setSetting('ignored_condos', JSON.stringify(ign));
-      monit = 'grupo deixou de ser monitorado';
-    }
-  } catch (e) { monit = 'não consegui desligar o monitoramento: ' + e.message; }
+  const monit = 'o grupo continua sendo acompanhado';
   try { await q(`UPDATE leituras_cad SET ativo = FALSE WHERE chave LIKE 'maria eustela%'`); } catch {}
   linhas.push(`➖ *${saiu}* ${r.length ? 'saiu do quadro' : 'já não estava no quadro'} (${monit})`);
   // 2) cinco condomínios para a Janaína
@@ -254,4 +245,23 @@ export async function quadro1218() {
   await setSetting('leituras_responsaveis', JSON.stringify(manual));
   await sendToSuggestionGroup('🔁 *Quadro atualizado (18/12):*\n' + linhas.join('\n') +
     '\n\nVale para as vistorias, as leituras, os avisos e a planilha (atualiza em até 10 minutos). Confira com *!vistoriadores*.');
+}
+
+// 18/12/2026, complemento: Maria Eustela continua sendo acompanhado (a IA segue lendo o grupo para aprender);
+// Sol também deixou de ser cliente: sai do quadro e das leituras, e o grupo continua monitorado normalmente.
+export async function quadro1218b() {
+  const chave = 'quadro_20261218b';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-28T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { removerDaCarteira } = await import('./visitas.js');
+  const { pool } = await import('./db.js');
+  let ign = []; try { ign = JSON.parse(await getSetting('ignored_condos', '[]')); } catch {}
+  const tinha = ign.some((k) => /eustela/.test(k));
+  if (tinha) await setSetting('ignored_condos', JSON.stringify(ign.filter((k) => !/eustela/.test(k))));
+  const r = await removerDaCarteira('Sol');
+  try { await pool.query(`UPDATE leituras_cad SET ativo = FALSE WHERE chave = 'sol'`); } catch {}
+  await sendToSuggestionGroup('🔁 *Quadro atualizado (18/12, complemento):*\n' +
+    `👁️ *Maria Eustela* continua sendo acompanhado${tinha ? ' (monitoramento religado)' : ''}; fora do quadro e das leituras\n` +
+    `➖ *Sol* ${r.length ? 'saiu do quadro' : 'já não estava no quadro'} e das leituras; o grupo continua monitorado normalmente`);
 }
