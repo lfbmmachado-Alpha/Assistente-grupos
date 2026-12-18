@@ -359,6 +359,46 @@ export async function handleCommand(msg, suggestionGroup) {
       return true;
     }
 
+    case 'auditoria': {
+      // !auditoria — reprocessamento por OCORRÊNCIA em tabelas separadas (aud_). Só gestores; não altera fichas, prompts nem a Ana.
+      { const adm = await getList('admins'); const ids = [msg.authorJid, msg.authorAlt].map((j) => String(j || '').split('@')[0].split(':')[0].replace(/\D/g, '')).filter(Boolean);
+        if (!msg.fromMe && !ids.some((i) => adm.includes(i))) { await reply('🔒 A auditoria gerencial é restrita aos gestores autorizados.'); return true; } }
+      const A = await import('./auditoria.js');
+      const sub = normalize(args[0] || '');
+      try {
+        if (sub === 'backup') {
+          const b = await A.backup();
+          await reply(`💾 Cópia de segurança das fichas criada: *${b.nome}* (${b.n} fichas). As fichas originais não foram tocadas.`);
+          return true;
+        }
+        if (sub === 'reprocessar' || sub === 'rodar') {
+          const dias = Number((args[1] || '').replace(/\D/g, '')) || 30;
+          const s0 = await A.situacaoExec();
+          if (s0.rodando) { await reply('⏳ A auditoria já está rodando. Aviso aqui quando terminar.'); return true; }
+          const b = await A.backup();
+          await reply(`💾 Cópia de segurança: *${b.nome}* (${b.n} fichas).\n🔎 Reprocessando ${dias} dias em ambiente separado. Só leitura das mensagens; nenhuma ficha é alterada. Pode levar de 20 a 60 minutos; aviso aqui ao terminar.`);
+          A.reprocessar({ dias, avisar: reply }).then(async (r) => {
+            if (r.ocupado) return;
+            await reply(`✅ Reprocessamento concluído: ${r.condominios} condomínios, ${r.mensagens} mensagens${r.falhas ? `, ${r.falhas} trecho(s) com falha da IA (ficaram de fora)` : ''}.\nEnvie *!auditoria relatorio* para receber o comparativo e as pendências.`);
+          }).catch((e) => reply(`⚠️ A auditoria parou: ${e.message}\nEnvie *!auditoria reprocessar* de novo: ela continua de onde parou.`));
+          return true;
+        }
+        if (sub === 'relatorio' || sub === 'relatório' || sub === 'comparar') {
+          const pl = await A.planilha();
+          if (!pl) { await reply('Ainda não há reprocessamento concluído. Envie *!auditoria reprocessar*.'); return true; }
+          await reply(A.textoResumo(pl.r));
+          const { sendDocument } = await import('./evolution.js');
+          await sendDocument(msg.chatJid, pl.base64, pl.fileName, '📊 Auditoria por ocorrência · uso restrito aos gestores');
+          return true;
+        }
+        if (sub === 'limpar') { await A.limpar(); await reply('🧹 Dados da auditoria apagados (só as tabelas da auditoria; fichas e mensagens intactas).'); return true; }
+        const st = await A.situacaoExec();
+        await reply('*Auditoria por ocorrência* (ambiente separado, só consulta)\n' +
+          `Situação: ${st.rodando ? 'rodando agora' : st.exec ? `última execução ${st.exec.estado}` : 'nunca rodou'}${st.backup ? ` · última cópia: ${st.backup.nome}` : ''}\n\n` +
+          '!auditoria backup — cópia de segurança das fichas\n!auditoria reprocessar [dias] — reprocessa (padrão 30 dias)\n!auditoria relatorio — comparativo antes × depois, fichas classificadas, compromissos e pendências\n!auditoria limpar — apaga só os dados da auditoria');
+      } catch (err) { await reply(`⚠️ Auditoria: ${err.message}`); }
+      return true;
+    }
     case 'gerencial':
     case 'retrato': {
       // !gerencial [dias] — ETAPA 0 da inteligência gerencial: só consulta as fichas e mensagens existentes (não grava nada, não usa a IA)
