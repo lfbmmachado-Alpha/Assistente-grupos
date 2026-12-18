@@ -213,3 +213,45 @@ export async function limpeza1214() {
     vis.map((v) => `• ${v.condo_nome} — ${dataCurta(v.entrada)} ${hora(v.entrada)} (${v.vistoriador}): "${String(v.entrada_txt || '').replace(/\s+/g, ' ').slice(0, 140)}"`).join('\n') +
     `\n\nDaqui para frente, resposta a uma pessoa só conta como ida se disser que está ou esteve no local.`);
 }
+
+// 18/12/2026 (pedido do Luiz): Maria Eustela deixou de ser cliente (sai do quadro, das leituras e para de ser monitorado);
+// Dona Eulinda, Iohana, Jefferson Maria, Ida Cristina e Ulysses passam do Kesse para a Janaína.
+export async function quadro1218() {
+  const chave = 'quadro_20261218';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-28T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { incluirNaCarteira, removerDaCarteira } = await import('./visitas.js');
+  const { normalize } = await import('./groups.js');
+  const { melhorCasamento } = await import('./casar.js');
+  const { pool, listCondos } = await import('./db.js');
+  const q = (t, p) => pool.query(t, p);
+  const linhas = [];
+  // 1) Maria Eustela sai
+  const saiu = 'Maria Eustela';
+  const r = await removerDaCarteira(saiu);
+  let monit = 'grupo não encontrado';
+  try {
+    const c = melhorCasamento(saiu, await listCondos());
+    if (c && normalize(c.condo_name || '').includes('eustela')) {
+      let ign = []; try { ign = JSON.parse(await getSetting('ignored_condos', '[]')); } catch {}
+      if (!ign.includes(c.condo_key)) ign.push(c.condo_key);
+      await setSetting('ignored_condos', JSON.stringify(ign));
+      monit = 'grupo deixou de ser monitorado';
+    }
+  } catch (e) { monit = 'não consegui desligar o monitoramento: ' + e.message; }
+  try { await q(`UPDATE leituras_cad SET ativo = FALSE WHERE chave LIKE 'maria eustela%'`); } catch {}
+  linhas.push(`➖ *${saiu}* ${r.length ? 'saiu do quadro' : 'já não estava no quadro'} (${monit})`);
+  // 2) cinco condomínios para a Janaína
+  const trocas = ['Dona Eulinda', 'Iohana', 'Jefferson Maria', 'Ida Cristina', 'Ulysses'];
+  let manual = {};
+  try { manual = JSON.parse(await getSetting('leituras_responsaveis', '{}')); } catch {}
+  for (const condo of trocas) {
+    const res = await incluirNaCarteira(condo, 'Janaína');
+    linhas.push(`🔁 ${condo} → *Janaína* (${res === 'trocado' ? 'trocado' : 'incluído'} no quadro)`);
+    for (const k of Object.keys(manual)) if (k === normalize(condo) || k.startsWith(normalize(condo) + ' ')) delete manual[k];
+  }
+  await setSetting('leituras_responsaveis', JSON.stringify(manual));
+  await sendToSuggestionGroup('🔁 *Quadro atualizado (18/12):*\n' + linhas.join('\n') +
+    '\n\nVale para as vistorias, as leituras, os avisos e a planilha (atualiza em até 10 minutos). Confira com *!vistoriadores*.');
+}
