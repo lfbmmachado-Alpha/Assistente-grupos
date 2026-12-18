@@ -376,7 +376,7 @@ export async function handleCommand(msg, suggestionGroup) {
           const s0 = await A.situacaoExec();
           if (s0.rodando) { await reply('⏳ A auditoria já está rodando. Aviso aqui quando terminar.'); return true; }
           const b = await A.backup();
-          await reply(`💾 Cópia de segurança: *${b.nome}* (${b.n} fichas).\n🔎 Reprocessando ${dias} dias em ambiente separado. Só leitura das mensagens; nenhuma ficha é alterada. Pode levar de 20 a 60 minutos; aviso aqui ao terminar.`);
+          await reply(`💾 Cópia de segurança: *${b.nome}* (${b.n} fichas).\n🔎 Reprocessando ${dias} dias em ambiente separado (nova execução; a anterior fica guardada para comparação). Só leitura das mensagens; nenhuma ficha é alterada. Pode levar de 20 a 60 minutos; aviso aqui ao terminar.`);
           A.reprocessar({ dias, avisar: reply }).then(async (r) => {
             if (r.ocupado) return;
             await reply(`✅ Reprocessamento concluído: ${r.condominios} condomínios, ${r.mensagens} mensagens${r.falhas ? `, ${r.falhas} trecho(s) com falha da IA (ficaram de fora)` : ''}.\nEnvie *!auditoria relatorio* para receber o comparativo e as pendências.`);
@@ -391,10 +391,10 @@ export async function handleCommand(msg, suggestionGroup) {
           await sendDocument(msg.chatJid, pl.base64, pl.fileName, '📊 Auditoria por ocorrência · uso restrito aos gestores');
           return true;
         }
-        if (sub === 'limpar') { await A.limpar(); await reply('🧹 Dados da auditoria apagados (só as tabelas da auditoria; fichas e mensagens intactas).'); return true; }
+        if (sub === 'limpar') { const l = await A.limpar(); await reply(`🧹 Limpeza só dos dados experimentais da auditoria (tabelas aud_). Execuções apagadas: ${l.apagadas.join(', ') || 'nenhuma'}. Mantidas para comparação: ${l.mantidas.join(', ') || 'nenhuma'}.\nFichas, mensagens, históricos e configurações de produção não foram tocados.`); return true; }
         const st = await A.situacaoExec();
         await reply('*Auditoria por ocorrência* (ambiente separado, só consulta)\n' +
-          `Situação: ${st.rodando ? 'rodando agora' : st.exec ? `última execução ${st.exec.estado}` : 'nunca rodou'}${st.backup ? ` · última cópia: ${st.backup.nome}` : ''}\n\n` +
+          `Situação: ${st.rodando ? 'rodando agora' : st.exec ? `última execução ${st.exec.id} ${st.exec.estado}` : 'nunca rodou'} · execuções guardadas: ${(st.todas || []).map((e) => e.id).join(', ') || 'nenhuma'}${st.backup ? ` · última cópia: ${st.backup.nome}` : ''}\n\n` +
           '!auditoria backup — cópia de segurança das fichas\n!auditoria reprocessar [dias] — reprocessa (padrão 30 dias)\n!auditoria relatorio — comparativo antes × depois, fichas classificadas, compromissos e pendências\n!auditoria limpar — apaga só os dados da auditoria');
       } catch (err) { await reply(`⚠️ Auditoria: ${err.message}`); }
       return true;

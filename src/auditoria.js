@@ -1,7 +1,8 @@
-// AUDITORIA POR OCORRÊNCIA (ambiente separado, só consulta).
+// AUDITORIA POR OCORRÊNCIA (ambiente separado, só consulta) — versão 2 (critérios do Luiz de 18/12/2026).
 // Reprocessa as mensagens já guardadas e monta OCORRÊNCIAS do condomínio (um problema = uma ocorrência, mesmo com vários moradores
 // reclamando), com cada evento ligado à mensagem, ao autor e ao horário reais. Grava SOMENTE em tabelas próprias (prefixo aud_).
-// Não lê nem altera prompts da Ana, não escreve em `demandas`, não envia nada a grupos de condomínio e só roda por comando de gestor.
+// Não lê nem altera prompts da Ana, não escreve em `demandas`, `messages` ou configurações de atendimento, não envia nada a grupos de
+// condomínio e só roda por comando de gestor. Cada reprocessamento é uma EXECUÇÃO nova; as anteriores ficam guardadas para comparação.
 import XLSX from 'xlsx';
 import { pool, getSetting, setSetting } from './db.js';
 import { gerarJSON } from './gemini.js';
@@ -17,6 +18,9 @@ const p2 = (n) => String(n).padStart(2, '0');
 export const fmtC = (d) => { const x = br(d); return `${p2(x.getUTCDate())}/${p2(x.getUTCMonth() + 1)}/${x.getUTCFullYear()} ${p2(x.getUTCHours())}:${p2(x.getUTCMinutes())}`; };
 const iso = (d) => (d ? br(d).toISOString().slice(0, 16).replace('T', ' ') : '');
 const DIA = 86400000;
+const mascarar = (t) => String(t || '')
+  .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[CPF]').replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '[CNPJ]')
+  .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[e-mail]').replace(/(?:\+?55\s?)?\(?\b\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}\b/g, '[telefone]');
 
 export async function initAuditoria() {
   await q(`CREATE TABLE IF NOT EXISTS aud_execucoes (id SERIAL PRIMARY KEY, iniciada TIMESTAMPTZ DEFAULT now(), terminada TIMESTAMPTZ,
@@ -28,14 +32,22 @@ export async function initAuditoria() {
   await q(`CREATE TABLE IF NOT EXISTS aud_eventos (id SERIAL PRIMARY KEY, exec INT, ocorrencia INT, msg_id TEXT, quando TIMESTAMPTZ, autor TEXT, de TEXT,
     tipo TEXT, texto TEXT, prazo TIMESTAMPTZ, cumprido_em TIMESTAMPTZ, cumprido_msg TEXT)`);
   await q(`CREATE INDEX IF NOT EXISTS idx_aud_ev ON aud_eventos (exec, ocorrencia)`);
+  // versão 2: só ACRESCENTA colunas nas tabelas da própria auditoria (a execução anterior continua guardada)
+  for (const c of ['versao INT DEFAULT 1']) await q(`ALTER TABLE aud_execucoes ADD COLUMN IF NOT EXISTS ${c}`);
+  for (const c of ['origem TEXT', 'necessidade TEXT', 'justificativa TEXT', 'aberta_pela_equipe BOOLEAN DEFAULT FALSE', 'validar TEXT', 'ia_respondeu_em TIMESTAMPTZ', 'reforcos INT DEFAULT 0', 'reaberta BOOLEAN DEFAULT FALSE'])
+    await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
+  for (const c of ['natureza TEXT', 'evidencia TEXT', 'msg_texto TEXT']) await q(`ALTER TABLE aud_eventos ADD COLUMN IF NOT EXISTS ${c}`);
 }
 
 // ---------- regras fixas (não dependem da IA) ----------
 // resposta automática de ausência/férias/saudação: não é atendimento
 export const AUTOMATICA = /(nosso atendimento ocorre|estou em per[ií]odo de f[eé]rias|n[aã]o estou dispon[ií]vel para atendimento|sua mensagem foi recebida e ser[aá] respondida|como posso ajudar\?\s*🕗)/i;
+// mensagens da própria IA (Ana) não são de funcionário: indicadores separados
+export const daIA = (m) => /assistente virtual|\(ia\)/i.test(m.author_name || '');
 // quem escreveu de verdade: no número compartilhado ("Alpha Administradora") vale a assinatura no fim da mensagem
 export function autorReal(m) {
   if (!daAlpha(m)) return String(m.author_name || 'Morador').trim().split(/\s+/)[0] || 'Morador';
+  if (daIA(m)) return 'Ana (IA)';
   const n = nomeEquipe(m.author_name);
   if (n !== 'Equipe' && !/^(alpha|administradora|atendimento)$/i.test(n)) return n;
   const fim = String(m.text || '').trim().slice(-160);
@@ -57,76 +69,97 @@ export function prazoValido(s, ref) {
   }
   return null;
 }
+// prazo INTERNO da empresa para compromisso sem data dita: 18h do dia útil seguinte (parâmetro provisório, a definir pelo gestor)
 function proximoDiaUtil18(d) {
   const x = br(d);
   do { x.setUTCDate(x.getUTCDate() + 1); } while ([0, 6].includes(x.getUTCDay()));
   x.setUTCHours(18, 0, 0, 0);
   return new Date(x.getTime() + OFFSET);
 }
-const DA_EQUIPE = ['abertura_equipe', 'resposta', 'compromisso', 'encaminhamento_terceiro', 'agendamento', 'atualizacao', 'resolucao', 'descarte'];
+const DA_EQUIPE = ['abertura_equipe', 'resposta', 'intencao', 'compromisso', 'encaminhamento', 'encaminhamento_terceiro', 'aguarda_aprovacao', 'agendamento', 'execucao', 'atualizacao', 'resolucao', 'descarte'];
 const DO_MORADOR = ['abertura', 'reforco', 'cobranca', 'confirmacao_morador'];
+const RETORNO = ['atualizacao', 'agendamento', 'encaminhamento', 'encaminhamento_terceiro', 'aguarda_aprovacao', 'execucao', 'resolucao'];
 const EM_ANDAMENTO = /\b(sendo\s+\w+(ad|id)[oa]s?|realizando|em andamento|t[eé]cnico no local|profissional no local|iniciando|come[cç]ando|vou\s+\w+r\b|ir[aá]\s+\w+r\b)/i;
 const CONCLUIDO = /(conclu[ií]d|finaliz|resolvid|funcionando|normalizad|substitu[ií]d[oa]|trocad[oa]|consertad|reparad|instalad[oa]\b(?!\s+novamente)|realizad[oa]|feit[oa]\b|entregue|religad|ajustad|solucion)/i;
-// "bomba sendo instalada", "realizando a substituição": é notícia de andamento, não resolução
+// "bomba sendo instalada", "realizando a substituição": é execução em andamento, não resolução
 export function tipoEfetivo(tipo, texto) {
   if (tipo !== 'resolucao') return tipo;
   const t = String(texto || '');
-  return EM_ANDAMENTO.test(t) && !CONCLUIDO.test(t.replace(/sendo\s+\w+/gi, '')) ? 'atualizacao' : tipo;
+  return EM_ANDAMENTO.test(t) && !CONCLUIDO.test(t.replace(/sendo\s+\w+/gi, '')) ? 'execucao' : tipo;
 }
-// mensagens da própria IA (Ana) não são de funcionário
-export const daIA = (m) => /assistente virtual|\(ia\)/i.test(m.author_name || '');
-// estado da ocorrência = consequência dos eventos em ordem (a IA não escolhe o status)
+export const STATUS = { sem_atendimento: 'Sem atendimento', atendimento_iniciado: 'Atendimento iniciado', em_analise: 'Em análise', encaminhado: 'Encaminhado', agendado: 'Agendado',
+  em_execucao: 'Em execução', aguardando_terceiros: 'Aguardando terceiros', aguardando_aprovacao: 'Aguardando aprovação', resolvido: 'Resolvido',
+  informacao_insuficiente: 'Informação insuficiente', cancelado_improcedente: 'Cancelado ou improcedente' };
+const FECHADOS = ['resolvido', 'cancelado_improcedente', 'resolvida', 'descartada'];
+const POR_EVENTO = { encaminhamento: 'encaminhado', encaminhamento_terceiro: 'aguardando_terceiros', aguarda_aprovacao: 'aguardando_aprovacao', agendamento: 'agendado', execucao: 'em_execucao',
+  resolucao: 'resolvido', confirmacao_morador: 'resolvido', descarte: 'cancelado_improcedente' };
+// estado da ocorrência = consequência dos eventos em ordem (a IA não escolhe o status).
+// Encaminhar, agendar ou começar a executar NÃO resolve: só "resolucao" (da equipe) ou "confirmacao_morador".
 export function estadoPorEventos(evs) {
-  let st = 'aberta';
+  let st = 'sem_atendimento', reaberta = false;
   for (const e of [...evs].sort((a, b) => new Date(a.quando) - new Date(b.quando))) {
-    if (['abertura', 'reforco', 'cobranca'].includes(e.tipo)) { if (st === 'resolvida' || st === 'descartada') st = e.tipo === 'abertura' ? st : 'aberta'; }
-    else if (['abertura_equipe', 'resposta', 'compromisso', 'atualizacao'].includes(e.tipo)) { if (st === 'aberta') st = 'respondida'; }
-    else if (e.tipo === 'encaminhamento_terceiro') st = 'aguardando_terceiro';
-    else if (e.tipo === 'agendamento') st = 'agendada';
-    else if (e.tipo === 'resolucao' || e.tipo === 'confirmacao_morador') st = 'resolvida';
-    else if (e.tipo === 'descarte') st = 'descartada';
+    if (['reforco', 'cobranca'].includes(e.tipo)) { if (st === 'resolvido' || st === 'cancelado_improcedente') { st = 'atendimento_iniciado'; reaberta = true; } }
+    else if (e.tipo === 'resposta' || e.tipo === 'abertura_equipe' || e.tipo === 'atualizacao') { if (st === 'sem_atendimento') st = 'atendimento_iniciado'; }
+    else if (e.tipo === 'intencao' || e.tipo === 'compromisso') { if (st === 'sem_atendimento' || st === 'atendimento_iniciado') st = 'em_analise'; }
+    else if (POR_EVENTO[e.tipo]) st = POR_EVENTO[e.tipo];
   }
-  return st;
+  return { status: st, reaberta };
 }
 
 // ---------- IA (instrução própria desta auditoria; as instruções da Ana não são usadas nem alteradas) ----------
-const INSTR_AUD = `Você audita o atendimento da Alpha Administradora (administradora de condomínios) no grupo de WhatsApp de UM condomínio.
+const INSTR_AUD = `Você audita a gestão condominial da Alpha Administradora (administradora de condomínios) no grupo de WhatsApp de UM condomínio.
 Recebe as OCORRÊNCIAS já abertas deste condomínio e um trecho de MENSAGENS em ordem, cada uma com [id], data completa, quem escreveu
-(MORADOR ou EQUIPE ALPHA, com o nome) e o texto.
+(MORADOR, EQUIPE ALPHA com o nome, ou ASSISTENTE VIRTUAL) e o texto.
 
-OCORRÊNCIA = um PROBLEMA ou PEDIDO do condomínio que precisa de ação da Alpha (portão que não fecha, elevador parado, vazamento, pedido de
-orçamento, dúvida financeira, 2ª via, reclamação de limpeza). A ocorrência é do PROBLEMA, não da pessoa:
+OCORRÊNCIA = um PROBLEMA ou PEDIDO do condomínio. A ocorrência é do PROBLEMA, não da pessoa:
 - vários moradores falando do MESMO problema = UMA ocorrência (os demais entram como evento "reforco");
 - o mesmo problema que já está na lista de ocorrências abertas NÃO vira ocorrência nova: gere eventos nela;
 - problemas diferentes na mesma mensagem = ocorrências diferentes.
-NÃO é ocorrência (tipo "aviso", ou simplesmente ignore): mensagem de morador PARA OS VIZINHOS, sem pedir nada à administradora
-("esqueceram a porta aberta, já fechei", "tem um carro na minha vaga, quem colocou pode tirar?", "coloquei o lixo para dentro",
-"os entregadores estão jogando as encomendas no chão", "que saudade da decoração de Natal"), conversa ou opinião entre moradores,
-sugestão sem pedido, agradecimento, cumprimento, comunicado da Alpha que não nasce de um problema, rotina de vistoria
-("elevador ok", "iluminação ok", "estou no condomínio", "estou saindo").
-É ocorrência mesmo sem citar a Alpha: defeito ou falta em equipamento ou serviço COMUM (portão, elevador, interfone, bomba, água, gás, luz
-da área comum, vazamento, alarme), porque exige providência da administradora.
-TAREFA ASSUMIDA PELA EQUIPE: quando a própria EQUIPE ALPHA levanta um problema ou assume um serviço sem ninguém ter pedido ("vou entrar em
-contato com a empresa do elevador para trocar o telefone", "o botão do elevador está com falha, vou solicitar o reparo"), crie a ocorrência com
-o evento "abertura_equipe" nessa mensagem (e "compromisso" na mesma mensagem, se ela promete agir).
+
+CRITÉRIO PRINCIPAL: a situação exige ATUAÇÃO DA GESTÃO CONDOMINIAL? Analise o contexto completo da conversa.
+NÃO descarte só porque a conversa é entre moradores ou porque ninguém pediu nada expressamente à Alpha. Podem ser demandas legítimas, mesmo sem
+pedido expresso: estacionamento irregular, segurança, equipamentos, manutenção, descumprimento de normas (barulho, lixo, animais, uso indevido),
+áreas comuns, limpeza, cobranças e documentos. Para toda ocorrência informe:
+  necessidade = "sim" (exige atuação da gestão), "duvida" (pode exigir; precisa de validação humana) ou "nao" (não exige: conversa social,
+  agradecimento, oferta de serviço, assunto particular entre vizinhos já resolvido por eles mesmos, informação sem problema);
+  justificativa = 1 frase dizendo por quê (obrigatória; cite o que na conversa leva a essa conclusão).
+Registre também as de necessidade "nao" que pareçam um problema (para constarem como descartadas com justificativa). Ignore apenas cumprimentos,
+agradecimentos soltos e a rotina de vistoria ("elevador ok", "iluminação ok", "estou no condomínio", "estou saindo").
+
+ORIGEM da ocorrência:
+- "reclamacao_morador": nasceu de mensagem de morador/síndico;
+- quando a própria EQUIPE ALPHA levanta o assunto sem ninguém ter pedido, crie a ocorrência com o evento "abertura_equipe" e classifique:
+  "preventiva" (a equipe identificou um problema antes de qualquer reclamação), "vistoria" (providência decorrente de vistoria no local),
+  "manutencao_programada" (serviço periódico ou já programado: dedetização, limpeza de caixa d'água, jardinagem, manutenção de elevador),
+  "obrigacao_administrativa" (assembleia, edital, boleto, prestação de contas, seguro, laudo, documento).
+  VERIFIQUE A ORIGEM: se algum morador já tinha reclamado do mesmo problema (nas mensagens ou na lista de ocorrências), NÃO é preventiva:
+  use a ocorrência do morador. Comunicado da Alpha que apenas informa, sem problema nem tarefa, não é ocorrência.
 
 EVENTOS: para cada mensagem que mexe numa ocorrência, um evento com o [id] da mensagem:
 - do MORADOR: "abertura" (primeira mensagem do problema), "reforco" (outra pessoa relata o mesmo problema), "cobranca" (alguém cobra retorno
   de algo já pedido), "confirmacao_morador" (morador confirma que foi resolvido: "já arrumaram", "voltou a funcionar", "resolvido, obrigado").
-- da EQUIPE ALPHA: "resposta" (respondeu/explicou), "compromisso" (assumiu fazer algo: "vou verificar", "vou providenciar", "vou solicitar",
-  "vou agendar", "retorno em seguida", "na próxima visita providencio"), "encaminhamento_terceiro" (acionou ou depende de técnico, empresa,
-  seguradora, concessionária, síndico, assembleia, orçamento de fornecedor), "agendamento" (marcou data para serviço ou visita),
-  "atualizacao" (deu notícia do andamento, inclusive serviço EM ANDAMENTO: "técnico no local", "realizando a troca", "bomba sendo instalada"),
-  "resolucao" (informou que o problema FOI resolvido ou o serviço FOI concluído: "portão funcionando", "torneira substituída", "serviço concluído"),
-  "descarte" (não é com a administradora ou perdeu o sentido), "abertura_equipe" (ver TAREFA ASSUMIDA PELA EQUIPE).
-  "compromisso" exige promessa de AÇÃO FUTURA. Explicar, esclarecer ou informar o que já foi feito é "resposta", não "compromisso".
+- da EQUIPE ALPHA (ou do ASSISTENTE VIRTUAL):
+  "resposta": respondeu sem assumir tarefa. Informe natureza = "informacao" (deu um dado), "explicacao" (explicou causa/regra) ou "orientacao" (disse o que o morador deve fazer);
+  "intencao": manifestou intenção vaga, sem ação definida ("vamos ver isso", "vou tentar", "podemos avaliar");
+  "compromisso": ASSUMIU uma ação concreta e futura ("vou verificar", "vou providenciar", "vou solicitar o técnico", "vou agendar", "retorno amanhã",
+     "na próxima visita providencio"). Explicar, esclarecer ou contar o que já foi feito NÃO é compromisso;
+  "encaminhamento": passou para outro setor ou colega da Alpha (financeiro, vistoriador, supervisor);
+  "encaminhamento_terceiro": acionou ou depende de técnico, empresa, seguradora, concessionária, conservadora, fornecedor;
+  "aguarda_aprovacao": depende de aprovação do síndico, do conselho, da assembleia ou de orçamento a aprovar pelos moradores;
+  "agendamento": marcou data para serviço ou visita;
+  "execucao": serviço EM ANDAMENTO ("técnico no local", "realizando a troca", "bomba sendo instalada");
+  "atualizacao": deu notícia do andamento sem mudar a situação;
+  "resolucao": informou que o problema FOI resolvido ou o serviço FOI concluído;
+  "descarte": não procede ou não é com a administradora;
+  "abertura_equipe": ver ORIGEM.
 Uma mensagem pode gerar mais de um evento (ex.: "compromisso" e "encaminhamento_terceiro"; ou eventos em ocorrências diferentes).
-RESPOSTA COLETIVA: mensagem da EQUIPE ALPHA para o grupo todo ("Prezados moradores", "Pessoal"), sem marcar nem citar quem pediu, VALE como
-evento da ocorrência quando trata do MESMO problema. O que decide é o assunto, não a quem foi dirigida.
+RESPOSTA COLETIVA: mensagem da equipe para o grupo todo ("Prezados moradores", "Pessoal"), sem marcar nem citar quem pediu, VALE como evento da
+ocorrência quando trata do MESMO problema. O que decide é o assunto, não a quem foi dirigida.
 RESOLUÇÃO COLETIVA: quando a equipe informa que um problema foi resolvido, gere "resolucao" em TODAS as ocorrências abertas daquele mesmo problema.
-MESMO ASSUNTO é obrigatório: "Edital fixado" não resolve "decoração de Natal"; "vistoria realizada", "elevador ok" ou "portão ok" só são
-"resolucao" se a ocorrência é exatamente sobre aquele item E a mensagem mostra que foi verificado/consertado. Na dúvida, NÃO gere o evento.
-"Vou verificar e retorno" é "compromisso", nunca "resolucao".
+RESOLUÇÃO EXIGE EVIDÊNCIA COMPATÍVEL COM O PROBLEMA ORIGINAL: em todo evento "resolucao" ou "confirmacao_morador" informe evidencia = o trecho
+LITERAL da mensagem (copiado, até 120 caracteres) que mostra que AQUELE problema foi resolvido. "Edital fixado" não resolve "decoração de Natal";
+"vistoria realizada", "elevador ok" ou "portão ok" só resolvem se a ocorrência é exatamente sobre aquele item. Encaminhar, agendar ou começar a
+executar NÃO é resolução. Na dúvida, NÃO gere "resolucao".
 "prazo": só quando a mensagem diz quando ("amanhã", "até sexta", "dia 17 às 14h"). Calcule a partir da DATA DA PRÓPRIA MENSAGEM e devolva
 AAAA-MM-DD HH:MM com o ANO correto (o da data da mensagem; se a data cair antes da mensagem, é o ano seguinte). Sem data dita: deixe "".
 
@@ -136,11 +169,12 @@ mensagens não permitem saber o que foi pedido ou o que aconteceu.
 Nunca invente: evento sem mensagem correspondente não existe. "resumo" de cada evento: até 140 caracteres, fiel à mensagem.
 
 Responda SOMENTE JSON:
-{"ocorrencias":[{"ref":"n1","titulo":"","categoria":"manutenção|segurança|limpeza|financeiro|documento|obra|convivência|administrativo|outro","urgencia":"urgente|alta|normal|baixa","tipo":"demanda|aviso"}],
- "eventos":[{"oc":"n1 ou id numérico","msg_id":"","tipo":"","resumo":"","prazo":""}],
+{"ocorrencias":[{"ref":"n1","titulo":"","categoria":"manutenção|segurança|limpeza|financeiro|documento|obra|convivência|administrativo|outro","urgencia":"urgente|alta|normal|baixa","origem":"reclamacao_morador|preventiva|vistoria|manutencao_programada|obrigacao_administrativa","necessidade":"sim|duvida|nao","justificativa":""}],
+ "eventos":[{"oc":"n1 ou id numérico","msg_id":"","tipo":"","natureza":"","resumo":"","evidencia":"","prazo":""}],
  "estado":[{"oc":"n1 ou id","proxima_acao":"","info_insuficiente":false}]}`;
 
 const LOTE = 120;
+const ORIGENS = ['reclamacao_morador', 'preventiva', 'vistoria', 'manutencao_programada', 'obrigacao_administrativa'];
 async function condominios() {
   const { itens } = await universo();
   const chats = (await q(`SELECT jid, condo_key, condo_name FROM chats WHERE condo_key IS NOT NULL AND kind IN ('moradores','sindico','conselho')`)).rows;
@@ -152,6 +186,7 @@ async function condominios() {
   for (const i of itens || []) if (i.condo_key && m.has(i.condo_key)) { m.get(i.condo_key).responsavel = i.vistoriador || null; m.get(i.condo_key).nome = i.nome || m.get(i.condo_key).nome; }
   return [...m.values()];
 }
+const rotulo = (m) => (!daAlpha(m) ? `MORADOR (${autorReal(m)})` : daIA(m) ? 'ASSISTENTE VIRTUAL (Ana)' : `EQUIPE ALPHA (${autorReal(m)})`);
 
 async function processarCondo(exec, c, desde) {
   const msgs = (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
@@ -160,11 +195,11 @@ async function processarCondo(exec, c, desde) {
   for (let i = 0; i < msgs.length; i += LOTE) {
     const lote = msgs.slice(i, i + LOTE);
     const limite = new Date(new Date(lote[0].ts).getTime() - 3 * DIA);
-    const abertas = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND condo_key = $2 AND tipo = 'demanda'
-      AND (status NOT IN ('resolvida','descartada') OR resolvida_em > $3) ORDER BY id`, [exec, c.condo_key, limite])).rows;
+    const abertas = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND condo_key = $2 AND COALESCE(necessidade, 'sim') <> 'nao'
+      AND (NOT (status = ANY($4)) OR resolvida_em > $3) ORDER BY id`, [exec, c.condo_key, limite, FECHADOS])).rows;
     const entrada = `Condomínio: ${c.nome}.\n\nOCORRÊNCIAS ABERTAS:\n` +
-      (abertas.length ? abertas.map((o) => `id=${o.id} [${o.status}] aberta ${fmtC(o.aberta_em)} por ${o.aberta_por || '?'}: ${o.titulo}${o.proxima_acao ? ` · falta: ${o.proxima_acao}` : ''}`).join('\n') : '(nenhuma)') +
-      `\n\nMENSAGENS:\n${lote.map((m) => `[${m.id}] ${fmtC(m.ts)} ${daAlpha(m) ? `EQUIPE ALPHA (${autorReal(m)})` : `MORADOR (${autorReal(m)})`}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}`;
+      (abertas.length ? abertas.map((o) => `id=${o.id} [${STATUS[o.status] || o.status}] aberta ${fmtC(o.aberta_em)} por ${o.aberta_por || '?'}: ${o.titulo}${o.proxima_acao ? ` · falta: ${o.proxima_acao}` : ''}`).join('\n') : '(nenhuma)') +
+      `\n\nMENSAGENS:\n${lote.map((m) => `[${m.id}] ${fmtC(m.ts)} ${rotulo(m)}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')}`;
     let r = null;
     try { r = await gerarJSON(INSTR_AUD, entrada, { tarefa: 'Auditoria gerencial (reprocessamento)', pensar: true }); chamadas++; } catch (e) { console.error('[auditoria]', c.nome, e.message); }
     if (!r) { falhas++; continue; }
@@ -185,25 +220,32 @@ async function gravarLote(exec, c, lote, abertas, r) {
   for (const e of evs) {
     const m = porId.get(String(e.msg_id));
     const equipe = daAlpha(m);
-    if (equipe && daIA(m)) continue; // o que a Ana escreveu não conta como atendimento de funcionário
-    e.tipo = tipoEfetivo(e.tipo, m.text);
     // quem pode gerar o quê: evento de equipe só com mensagem da equipe; evento de morador só com mensagem de morador
     if (equipe !== DA_EQUIPE.includes(e.tipo)) continue;
+    const ia = equipe && daIA(m);
+    const tipo = tipoEfetivo(e.tipo, m.text);
     let ocId = existentes.get(String(e.oc)) || criadas.get(String(e.oc));
     if (!ocId && novas.has(String(e.oc))) {
       const n = novas.get(String(e.oc));
-      // ocorrência nasce da primeira mensagem ligada a ela (autor e horário reais)
-      const ins = await q(`INSERT INTO aud_ocorrencias (exec, condo_key, condo_nome, titulo, categoria, urgencia, tipo, aberta_em, aberta_por, responsavel)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+      // ocorrência nasce da primeira mensagem ligada a ela (autor e horário reais); a origem é conferida pelo autor dessa mensagem
+      const pelaEquipe = equipe && !ia;
+      const origem = !pelaEquipe ? 'reclamacao_morador' : (ORIGENS.includes(n.origem) && n.origem !== 'reclamacao_morador' ? n.origem : 'preventiva');
+      const nec = ['sim', 'duvida', 'nao'].includes(n.necessidade) ? n.necessidade : 'duvida';
+      const ins = await q(`INSERT INTO aud_ocorrencias (exec, condo_key, condo_nome, titulo, categoria, urgencia, tipo, aberta_em, aberta_por, responsavel, origem, necessidade, justificativa, aberta_pela_equipe, status)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'sem_atendimento') RETURNING id`,
       [exec, c.condo_key, c.nome, String(n.titulo).slice(0, 120), categoriaPadrao(n.categoria), ['urgente', 'alta', 'normal', 'baixa'].includes(n.urgencia) ? n.urgencia : 'normal',
-        n.tipo === 'aviso' ? 'aviso' : 'demanda', m.ts, autorReal(m), c.responsavel]);
+        nec === 'nao' ? 'descartada' : 'demanda', m.ts, autorReal(m), c.responsavel, origem, nec, String(n.justificativa || '').slice(0, 300), pelaEquipe]);
       ocId = ins.rows[0].id; criadas.set(String(e.oc), ocId);
     }
     if (!ocId) continue;
-    const rep = await q(`SELECT 1 FROM aud_eventos WHERE exec = $1 AND ocorrencia = $2 AND msg_id = $3 AND tipo = $4`, [exec, ocId, String(m.id), e.tipo]);
+    const rep = await q(`SELECT 1 FROM aud_eventos WHERE exec = $1 AND ocorrencia = $2 AND msg_id = $3 AND tipo = $4`, [exec, ocId, String(m.id), tipo]);
     if (rep.rows.length) continue;
-    await q(`INSERT INTO aud_eventos (exec, ocorrencia, msg_id, quando, autor, de, tipo, texto, prazo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [exec, ocId, String(m.id), m.ts, autorReal(m), equipe ? 'equipe' : 'morador', e.tipo, String(e.resumo || '').slice(0, 200), prazoValido(e.prazo, m.ts)]);
+    // evidência da resolução: precisa ser trecho que existe na mensagem
+    let evid = String(e.evidencia || '').trim().slice(0, 160);
+    if (evid && !normalize(String(m.text)).includes(normalize(evid).slice(0, 40))) evid = '';
+    await q(`INSERT INTO aud_eventos (exec, ocorrencia, msg_id, quando, autor, de, tipo, texto, prazo, natureza, evidencia, msg_texto) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [exec, ocId, String(m.id), m.ts, autorReal(m), !equipe ? 'morador' : ia ? 'ia' : 'equipe', tipo, String(e.resumo || '').slice(0, 200), prazoValido(e.prazo, m.ts),
+        tipo === 'resposta' && ['informacao', 'explicacao', 'orientacao'].includes(e.natureza) ? e.natureza : null, evid || null, mascarar(String(m.text).replace(/\s+/g, ' ').slice(0, 320))]);
     tocadas.add(ocId);
   }
   const estados = new Map((r.estado || []).filter((x) => x).map((x) => [existentes.get(String(x.oc)) || criadas.get(String(x.oc)), x]));
@@ -214,26 +256,37 @@ async function gravarLote(exec, c, lote, abertas, r) {
 async function recalcular(exec, id, est) {
   const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1 AND ocorrencia = $2 ORDER BY quando, id`, [exec, id])).rows;
   if (!evs.length) return;
-  const status = estadoPorEventos(evs);
-  const prim = evs.find((e) => e.de === 'equipe' && e.tipo !== 'abertura_equipe') || evs.find((e) => e.de === 'equipe');
+  const o = (await q(`SELECT * FROM aud_ocorrencias WHERE id = $1`, [id])).rows[0];
+  let { status, reaberta } = estadoPorEventos(evs);
+  const info = typeof est?.info_insuficiente === 'boolean' ? est.info_insuficiente : o.info_insuficiente;
+  if (info && !FECHADOS.includes(status)) status = 'informacao_insuficiente';
+  // 1ª resposta de FUNCIONÁRIO (a da Ana é contada à parte); a mensagem em que a equipe abriu a tarefa não é "resposta"
+  const prim = evs.find((e) => e.de === 'equipe' && e.tipo !== 'abertura_equipe');
+  const primIA = evs.find((e) => e.de === 'ia');
   const res = [...evs].reverse().find((e) => e.tipo === 'resolucao' || e.tipo === 'confirmacao_morador');
   const resEquipe = [...evs].reverse().find((e) => e.tipo === 'resolucao');
-  // compromisso cumprido = a equipe voltou depois com notícia, agendamento, acionamento de terceiro ou resolução
+  // compromisso cumprido = a equipe voltou depois com notícia, agendamento, encaminhamento, execução ou resolução
   for (const cp of evs.filter((e) => e.tipo === 'compromisso')) {
-    const depois = evs.find((e) => e.de === 'equipe' && new Date(e.quando) > new Date(cp.quando) && ['atualizacao', 'agendamento', 'encaminhamento_terceiro', 'resolucao'].includes(e.tipo));
+    const depois = evs.find((e) => e.de !== 'morador' && new Date(e.quando) > new Date(cp.quando) && RETORNO.includes(e.tipo));
     await q(`UPDATE aud_eventos SET cumprido_em = $2, cumprido_msg = $3 WHERE id = $1`, [cp.id, depois ? depois.quando : null, depois ? depois.msg_id : null]);
   }
   const reclamantes = [...new Set(evs.filter((e) => e.de === 'morador' && ['abertura', 'reforco', 'cobranca'].includes(e.tipo)).map((e) => e.autor))];
   const ultEquipe = [...evs].reverse().find((e) => e.de === 'equipe');
-  const ultComp = [...evs].reverse().find((e) => e.tipo === 'compromisso');
-  const o = (await q(`SELECT * FROM aud_ocorrencias WHERE id = $1`, [id])).rows[0];
-  const aberta = !['resolvida', 'descartada'].includes(status);
-  const acaoDe = !aberta ? null : status === 'aguardando_terceiro' || status === 'agendada' ? `${ultEquipe?.autor || o.responsavel || 'Equipe'} (acompanhar terceiro)` : (ultComp?.autor || ultEquipe?.autor || o.responsavel || 'Sem responsável');
+  const ultComp = [...evs].reverse().find((e) => e.tipo === 'compromisso' && e.de === 'equipe');
+  const aberta = !FECHADOS.includes(status);
+  const terceiro = ['aguardando_terceiros', 'aguardando_aprovacao', 'agendado'].includes(status);
+  const acaoDe = !aberta ? null : terceiro ? `${ultEquipe?.autor || o.responsavel || 'Equipe'} (acompanhar)` : (ultComp?.autor || ultEquipe?.autor || o.responsavel || 'Sem responsável');
+  // pontos que pedem validação humana
+  const val = [];
+  if (o.necessidade === 'duvida') val.push('dúvida se exige atuação da gestão');
+  if (status === 'resolvido' && !res?.evidencia) val.push('resolução sem trecho de evidência na mensagem');
+  if (status === 'informacao_insuficiente') val.push('informações insuficientes');
   await q(`UPDATE aud_ocorrencias SET status = $2, primeira_resposta_em = $3, respondido_por = $4, resolvida_em = $5, resolvido_por = $6, reclamantes = $7,
-      cobrancas = $8, proxima_acao = CASE WHEN $9 THEN COALESCE($10, proxima_acao) ELSE NULL END, info_insuficiente = COALESCE($11, info_insuficiente), acao_de = $12, desde = $13 WHERE id = $1`,
-  [id, status, prim?.quando || null, prim?.autor || null, status === 'resolvida' ? res?.quando : null, status === 'resolvida' ? (resEquipe?.autor || res?.autor) : null, reclamantes,
-    evs.filter((e) => e.tipo === 'cobranca').length, aberta, est?.proxima_acao ? String(est.proxima_acao).slice(0, 200) : null,
-    typeof est?.info_insuficiente === 'boolean' ? est.info_insuficiente : null, acaoDe, aberta ? (ultEquipe?.quando || evs[0].quando) : null]);
+      cobrancas = $8, proxima_acao = CASE WHEN $9 THEN COALESCE($10, proxima_acao) ELSE NULL END, info_insuficiente = $11, acao_de = $12, desde = $13,
+      validar = $14, ia_respondeu_em = $15, reforcos = $16, reaberta = $17 WHERE id = $1`,
+  [id, status, prim?.quando || null, prim?.autor || null, status === 'resolvido' ? res?.quando : null, status === 'resolvido' ? (resEquipe?.autor || res?.autor) : null, reclamantes,
+    evs.filter((e) => e.tipo === 'cobranca').length, aberta, est?.proxima_acao ? String(est.proxima_acao).slice(0, 200) : null, !!info, acaoDe,
+    aberta ? (ultEquipe?.quando || evs[0].quando) : null, val.join('; ') || null, primIA?.quando || null, evs.filter((e) => e.tipo === 'reforco').length, reaberta]);
 }
 
 // ---------- execução (em segundo plano; retoma se o serviço reiniciar) ----------
@@ -241,7 +294,7 @@ let rodando = false;
 export async function backup() {
   const x = br(new Date());
   const nome = `demandas_bkp_${x.getUTCFullYear()}${p2(x.getUTCMonth() + 1)}${p2(x.getUTCDate())}_${p2(x.getUTCHours())}${p2(x.getUTCMinutes())}`;
-  await q(`CREATE TABLE ${nome} AS TABLE demandas`);
+  await q(`CREATE TABLE IF NOT EXISTS ${nome} AS TABLE demandas`);
   const n = (await q(`SELECT COUNT(*)::int AS n FROM ${nome}`)).rows[0].n;
   await setSetting('aud_ultimo_backup', JSON.stringify({ nome, n, em: new Date().toISOString() }));
   return { nome, n };
@@ -252,8 +305,9 @@ export async function reprocessar({ dias = 30, avisar = async () => {} } = {}) {
   try {
     await initAuditoria();
     dias = Math.max(3, Math.min(60, Number(dias) || 30));
-    let ex = (await q(`SELECT * FROM aud_execucoes WHERE estado = 'rodando' AND iniciada > now() - interval '24 hours' ORDER BY id DESC LIMIT 1`)).rows[0];
-    if (!ex) ex = (await q(`INSERT INTO aud_execucoes (dias) VALUES ($1) RETURNING *`, [dias])).rows[0];
+    // só retoma execução interrompida da MESMA versão; execuções concluídas nunca são sobrescritas
+    let ex = (await q(`SELECT * FROM aud_execucoes WHERE estado = 'rodando' AND versao = 2 AND iniciada > now() - interval '24 hours' ORDER BY id DESC LIMIT 1`)).rows[0];
+    if (!ex) ex = (await q(`INSERT INTO aud_execucoes (dias, versao) VALUES ($1, 2) RETURNING *`, [dias])).rows[0];
     const desde = new Date(new Date(ex.iniciada).getTime() - ex.dias * DIA).toISOString();
     const feitos = new Set(ex.feitos || []);
     const lista = await condominios();
@@ -272,24 +326,57 @@ export async function reprocessar({ dias = 30, avisar = async () => {} } = {}) {
     return { exec: ex.id, condominios: lista.length, ...tot };
   } finally { rodando = false; }
 }
-async function ultimaExec() { return (await q(`SELECT * FROM aud_execucoes WHERE estado = 'concluida' ORDER BY id DESC LIMIT 1`)).rows[0] || null; }
+async function execucoesConcluidas() { return (await q(`SELECT * FROM aud_execucoes WHERE estado = 'concluida' ORDER BY id`)).rows; }
 export async function situacaoExec() {
   await initAuditoria();
-  const r = (await q(`SELECT * FROM aud_execucoes ORDER BY id DESC LIMIT 1`)).rows[0] || null;
+  const todas = (await q(`SELECT id, estado, versao, iniciada, terminada FROM aud_execucoes ORDER BY id`)).rows;
   let bk = null; try { bk = JSON.parse(await getSetting('aud_ultimo_backup', 'null')); } catch {}
-  return { exec: r, rodando, backup: bk };
+  return { exec: todas[todas.length - 1] || null, todas, rodando, backup: bk };
 }
-// apaga SOMENTE os dados desta auditoria (tabelas aud_); nunca toca em demandas ou mensagens
-export async function limpar() { await initAuditoria(); await q('TRUNCATE aud_eventos, aud_ocorrencias, aud_execucoes RESTART IDENTITY'); }
+// Apaga SOMENTE dados experimentais da auditoria (tabelas aud_), e só de execuções que NÃO são as duas mais recentes concluídas.
+// Nunca toca em demandas, messages, chats, settings de atendimento, carteira ou qualquer outro dado de produção.
+export async function limpar() {
+  await initAuditoria();
+  const manter = (await execucoesConcluidas()).slice(-2).map((e) => e.id);
+  const r = await q(`DELETE FROM aud_execucoes WHERE NOT (id = ANY($1)) RETURNING id`, [manter]);
+  const ids = r.rows.map((x) => x.id);
+  if (ids.length) { await q(`DELETE FROM aud_eventos WHERE exec = ANY($1)`, [ids]); await q(`DELETE FROM aud_ocorrencias WHERE exec = ANY($1)`, [ids]); }
+  return { apagadas: ids, mantidas: manter };
+}
 
 // ---------- relatórios ----------
 const CLASSES = ['Não atendida', 'Atendida, não atualizada', 'Resolvida, não encerrada', 'Duplicada', 'Aguarda terceiros', 'Aguarda retorno do funcionário', 'Aberta indevidamente', 'Informações insuficientes'];
 const mediana = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 const hm = (min) => (min == null ? '—' : min < 90 ? `${Math.round(min)} min` : `${(min / 60).toFixed(1)} h`);
+const respMin = (a, b) => (a && b ? (new Date(b) - new Date(a)) / 60000 : null);
+const pct = (a, b) => (b ? Math.round((100 * a) / b) : '');
+const ORIGEM_NOME = { reclamacao_morador: 'Reclamação de morador', preventiva: 'Problema identificado preventivamente', vistoria: 'Providência decorrente de vistoria',
+  manutencao_programada: 'Manutenção programada', obrigacao_administrativa: 'Obrigação administrativa' };
+const ehResolvida = (o) => ['resolvido', 'resolvida'].includes(o.status);
+const ehDescartada = (o) => o.necessidade === 'nao' || o.tipo === 'aviso' || o.tipo === 'descartada' || ['cancelado_improcedente', 'descartada'].includes(o.status);
+const ehSem = (o) => ['sem_atendimento', 'aberta'].includes(o.status);
+
+// indicadores de uma execução (serve para a 1ª e para a 2ª versão)
+async function indicadoresExec(ex) {
+  const ocs = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1`, [ex.id])).rows;
+  const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1`, [ex.id])).rows;
+  const val = ocs.filter((o) => !ehDescartada(o));
+  const ab = val.filter((o) => !ehResolvida(o));
+  const fim = new Date(ex.terminada || ex.iniciada);
+  const ocPorId = new Map(ocs.map((o) => [o.id, o]));
+  const comp = evs.filter((e) => e.tipo === 'compromisso' && e.de !== 'ia' && !/^(assistente|ana)/i.test(e.autor || ''));
+  const venc = comp.filter((e) => !e.cumprido_em && !ehResolvida(ocPorId.get(e.ocorrencia) || {}) && fim > new Date(e.prazo || proximoDiaUtil18(e.quando)));
+  return { total: val.length, abertas: ab.length, resolvidas: val.filter(ehResolvida).length, sem: ab.filter(ehSem).length,
+    med: mediana(val.filter((o) => !o.aberta_pela_equipe).map((o) => respMin(o.aberta_em, o.primeira_resposta_em)).filter((x) => x != null && x >= 0)),
+    datas: evs.filter((e) => e.prazo && new Date(e.prazo) < new Date(e.quando) - 3600000).length, equipe: val.filter((o) => o.respondido_por === 'Equipe').length,
+    comp: comp.length, venc: venc.length, desc: ocs.filter(ehDescartada).length, pelaEquipe: val.filter((o) => o.aberta_pela_equipe).length };
+}
 
 export async function relatorio() {
-  const ex = await ultimaExec();
+  const execs = await execucoesConcluidas();
+  const ex = execs[execs.length - 1];
   if (!ex) return null;
+  const anterior = execs.length > 1 ? execs[execs.length - 2] : null;
   const desde = new Date(new Date(ex.iniciada).getTime() - ex.dias * DIA);
   const fim = new Date(ex.terminada || ex.iniciada);
   const ocs = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 ORDER BY id`, [ex.id])).rows;
@@ -298,7 +385,16 @@ export async function relatorio() {
   const ocPorId = new Map(ocs.map((o) => [o.id, o]));
   const ocPorMsg = new Map();
   for (const e of evs) if (!ocPorMsg.has(e.msg_id)) ocPorMsg.set(e.msg_id, e.ocorrencia);
-  const dem = ocs.filter((o) => o.tipo === 'demanda');
+  const validas = ocs.filter((o) => !ehDescartada(o));
+  const descartadas = ocs.filter(ehDescartada);
+  const linhaOc = (o) => ({ id_ocorrencia: o.id, condominio: o.condo_nome, condo_key: o.condo_key, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, categoria: o.categoria, urgencia: o.urgencia,
+    origem: ORIGEM_NOME[o.origem] || o.origem || '', aberta_pela_equipe: o.aberta_pela_equipe ? 'sim' : 'não', necessidade_gestao: o.necessidade || '', justificativa: o.justificativa || '',
+    status: STATUS[o.status] || o.status, aberta_em: iso(o.aberta_em), aberta_por: o.aberta_por || '', reclamantes: (o.reclamantes || []).length, reforcos: o.reforcos || 0, cobrancas: o.cobrancas || 0,
+    primeira_resposta_em: iso(o.primeira_resposta_em), respondido_por: o.respondido_por || '', min_ate_1a_resposta: respMin(o.aberta_em, o.primeira_resposta_em) == null ? '' : Math.round(respMin(o.aberta_em, o.primeira_resposta_em)),
+    ana_respondeu_em: iso(o.ia_respondeu_em), resolvida_em: iso(o.resolvida_em), resolvido_por: o.resolvido_por || '', horas_ate_resolver: o.resolvida_em ? Math.round(respMin(o.aberta_em, o.resolvida_em) / 6) / 10 : '',
+    reaberta: o.reaberta ? 'sim' : 'não', providencia_que_falta: o.proxima_acao || '', por_quem: o.acao_de || '', desde: iso(o.desde), validar: o.validar || '' });
+
+  // relação ficha antiga ↔ ocorrência: mesma mensagem; senão mesmo condomínio, mesmo autor, até 60 min
   const idsFichas = [...new Set(fichas.flatMap((f) => (f.msg_ids || []).map(String)))];
   const msgFicha = new Map((idsFichas.length ? (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE id = ANY($1)`, [idsFichas])).rows : []).map((m) => [String(m.id), m]));
   const evCondo = new Map();
@@ -313,83 +409,123 @@ export async function relatorio() {
     perto.sort((a, b) => Math.abs(new Date(a.quando) - new Date(m.ts)) - Math.abs(new Date(b.quando) - new Date(m.ts)));
     return perto.length ? perto[0].ocorrencia : null;
   };
-
-  // 1) fichas históricas abertas, todas, classificadas (nada é alterado nelas)
+  // fichas históricas abertas, todas, classificadas (nada é alterado nelas)
   const abertasHist = fichas.filter((f) => ['aberta', 'encaminhada', 'agendada'].includes(f.status));
   const jaVista = new Set();
   const classif = abertasHist.map((f) => {
-    const ocId = acharOc(f);
-    const o = ocId ? ocPorId.get(ocId) : null;
+    const o = ocPorId.get(acharOc(f)) || null;
     let classe, motivo;
     if (!o) { classe = 'Informações insuficientes'; motivo = (f.msg_ids || []).length ? 'não foi possível relacionar a ficha a uma ocorrência do reprocessamento (conferir à mão)' : 'ficha sem mensagem de origem'; }
-    else if (o.tipo === 'aviso' || o.status === 'descartada') { classe = 'Aberta indevidamente'; motivo = o.tipo === 'aviso' ? 'aviso ou conversa, sem pedido à Alpha' : 'descartada pela equipe'; }
+    else if (ehDescartada(o)) { classe = 'Aberta indevidamente'; motivo = o.justificativa || 'não exige atuação da gestão'; }
     else if (jaVista.has(o.id)) { classe = 'Duplicada'; motivo = `mesmo problema da ocorrência ${o.id}: ${o.titulo}`; }
-    else if (o.info_insuficiente) { classe = 'Informações insuficientes'; motivo = 'as mensagens não permitem concluir'; }
-    else if (o.status === 'resolvida') { classe = 'Resolvida, não encerrada'; motivo = `resolvida em ${iso(o.resolvida_em)} por ${o.resolvido_por || '?'}`; }
-    else if (o.status === 'aguardando_terceiro' || o.status === 'agendada') { classe = 'Aguarda terceiros'; motivo = o.proxima_acao || 'depende de técnico, empresa ou agendamento'; }
-    else if (o.status === 'respondida') {
-      if (f.status === 'aberta' || !f.primeira_resposta_em) { classe = 'Atendida, não atualizada'; motivo = `respondida em ${iso(o.primeira_resposta_em)} por ${o.respondido_por || '?'}`; }
-      else { classe = 'Aguarda retorno do funcionário'; motivo = o.proxima_acao || 'respondida, sem conclusão'; }
-    } else { classe = 'Não atendida'; motivo = 'nenhuma mensagem da equipe sobre o assunto'; }
-    if (o && o.tipo === 'demanda') jaVista.add(o.id);
-    return { Ficha: f.id, Condomínio: f.condo_nome, Funcionário: f.responsavel || 'Sem responsável', Título: f.titulo, 'Aberta em': iso(f.aberta_em), 'Status atual da ficha': f.status,
-      Classificação: classe, Motivo: motivo, 'Ocorrência (auditoria)': o ? o.id : '', 'Quem respondeu': o?.respondido_por || '', 'Providência que falta': o && !['resolvida', 'descartada'].includes(o.status) ? (o.proxima_acao || '') : '' };
+    else if (o.status === 'informacao_insuficiente') { classe = 'Informações insuficientes'; motivo = 'as mensagens não permitem concluir'; }
+    else if (ehResolvida(o)) { classe = 'Resolvida, não encerrada'; motivo = `resolvida em ${iso(o.resolvida_em)} por ${o.resolvido_por || '?'}`; }
+    else if (['aguardando_terceiros', 'aguardando_aprovacao', 'agendado'].includes(o.status)) { classe = 'Aguarda terceiros'; motivo = `${STATUS[o.status]}: ${o.proxima_acao || ''}`; }
+    else if (ehSem(o)) { classe = 'Não atendida'; motivo = 'nenhuma mensagem da equipe sobre o assunto'; }
+    else if (f.status === 'aberta' || !f.primeira_resposta_em) { classe = 'Atendida, não atualizada'; motivo = `${STATUS[o.status]}; 1ª resposta em ${iso(o.primeira_resposta_em || o.ia_respondeu_em)} por ${o.respondido_por || (o.ia_respondeu_em ? 'Ana (IA)' : '?')}`; }
+    else { classe = 'Aguarda retorno do funcionário'; motivo = `${STATUS[o.status]}: ${o.proxima_acao || 'sem conclusão'}`; }
+    if (o && !ehDescartada(o)) jaVista.add(o.id);
+    return { id_ficha: f.id, condominio: f.condo_nome, carteira: f.responsavel || 'Sem responsável', titulo: f.titulo, aberta_em: iso(f.aberta_em), status_atual_da_ficha: f.status,
+      classificacao: classe, motivo, id_ocorrencia: o ? o.id : '', status_na_auditoria: o ? (STATUS[o.status] || o.status) : '', providencia_que_falta: o && !FECHADOS.includes(o.status) ? (o.proxima_acao || '') : '' };
   });
-  const tabela = (chave) => {
+  const tabelaFichas = (chave) => {
     const m = new Map();
-    for (const l of classif) { const k = l[chave]; if (!m.has(k)) m.set(k, Object.fromEntries([[chave, k], ['Fichas abertas', 0], ...CLASSES.map((c) => [c, 0])])); const x = m.get(k); x['Fichas abertas']++; x[l.Classificação]++; }
-    return [...m.values()].sort((a, b) => b['Fichas abertas'] - a['Fichas abertas']);
+    for (const l of classif) { const k = l[chave]; if (!m.has(k)) m.set(k, Object.fromEntries([[chave, k], ['fichas_abertas', 0], ...CLASSES.map((c) => [c, 0])])); const x = m.get(k); x.fichas_abertas++; x[l.classificacao]++; }
+    return [...m.values()].sort((a, b) => b.fichas_abertas - a.fichas_abertas);
   };
 
-  // 2) pendências acionáveis: o que falta, por quem, desde quando
-  const acionaveis = dem.filter((o) => !['resolvida', 'descartada'].includes(o.status)).map((o) => ({
-    Condomínio: o.condo_nome, Problema: o.titulo, Urgência: o.urgencia, Situação: o.status, 'Providência que falta': o.proxima_acao || (o.status === 'aberta' ? 'dar a primeira resposta' : 'dar retorno ou concluir'),
-    'Por quem': o.acao_de || o.responsavel || 'Sem responsável', 'Responsável do quadro': o.responsavel || '', 'Desde quando': iso(o.desde || o.aberta_em),
-    'Dias parado': Math.floor((fim - new Date(o.desde || o.aberta_em)) / DIA), 'Aberta em': iso(o.aberta_em), Reclamantes: (o.reclamantes || []).length, Cobranças: o.cobrancas, Ocorrência: o.id,
-  })).sort((a, b) => b['Dias parado'] - a['Dias parado']);
+  // pendências efetivas: exigem atuação, não resolvidas, com informação suficiente
+  const efetivas = validas.filter((o) => o.necessidade !== 'duvida' && !FECHADOS.includes(o.status) && o.status !== 'informacao_insuficiente').map((o) => ({
+    id_ocorrencia: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, urgencia: o.urgencia, status: STATUS[o.status] || o.status, origem: ORIGEM_NOME[o.origem] || '',
+    providencia_que_falta: o.proxima_acao || (o.status === 'sem_atendimento' ? 'dar a primeira resposta' : 'dar retorno ou concluir'), por_quem: o.acao_de || o.responsavel || 'Sem responsável',
+    desde: iso(o.desde || o.aberta_em), dias_parado: Math.floor((fim - new Date(o.desde || o.aberta_em)) / DIA), aberta_em: iso(o.aberta_em), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
+  })).sort((a, b) => b.dias_parado - a.dias_parado);
 
-  // 3) compromissos assumidos e cumprimento
-  const compromissos = evs.filter((e) => e.tipo === 'compromisso' && !/^(assistente|ana)$/i.test(e.autor || '')).map((e) => {
+  // compromissos (só de funcionários; os da Ana vão para a aba dela)
+  const linhaComp = (e) => {
     const o = ocPorId.get(e.ocorrencia) || {};
     const limite = e.prazo || proximoDiaUtil18(e.quando);
     const sit = e.cumprido_em ? (new Date(e.cumprido_em) <= new Date(limite) ? 'Cumprido no prazo' : 'Cumprido com atraso')
-      : (['resolvida', 'descartada'].includes(o.status) ? 'Encerrado sem retorno registrado' : (fim > new Date(limite) ? 'Vencido, sem retorno' : 'No prazo'));
-    return { Funcionário: e.autor, Condomínio: o.condo_nome, Problema: o.titulo, 'Assumido em': iso(e.quando), Compromisso: e.texto, 'Prazo dito': e.prazo ? iso(e.prazo) : '(não informado: conta 1 dia útil)',
-      'Retorno em': iso(e.cumprido_em), Situação: sit, Ocorrência: e.ocorrencia, Mensagem: e.msg_id };
-  });
+      : (FECHADOS.includes(o.status) ? 'Encerrado sem retorno registrado' : (fim > new Date(limite) ? 'Vencido, sem retorno' : 'No prazo'));
+    return { funcionario: e.autor, condominio: o.condo_nome, carteira: o.responsavel || '', problema: o.titulo, assumido_em: iso(e.quando), compromisso: e.texto, tipo_de_prazo: e.prazo ? 'expresso' : 'interno (1 dia útil)',
+      prazo: iso(limite), retorno_em: iso(e.cumprido_em), situacao: sit, id_ocorrencia: e.ocorrencia, id_mensagem: e.msg_id, mensagem: e.msg_texto || '' };
+  };
+  const compromissos = evs.filter((e) => e.tipo === 'compromisso' && e.de === 'equipe').map(linhaComp);
 
-  // 4) comparativo antes × depois
-  const respMin = (a, b) => (a && b ? (new Date(b) - new Date(a)) / 60000 : null);
-  const antes = {
-    total: fichas.filter((f) => f.status !== 'descartada').length, abertas: abertasHist.length, concluidas: fichas.filter((f) => f.status === 'concluida').length,
-    semResp: abertasHist.filter((f) => !f.primeira_resposta_em).length, med: mediana(fichas.map((f) => respMin(f.aberta_em, f.primeira_resposta_em)).filter((x) => x != null && x >= 0)),
-    datasErradas: fichas.filter((f) => (f.prazo && new Date(f.prazo) < new Date(f.aberta_em)) || (f.agendado_para && new Date(f.agendado_para) < new Date(f.aberta_em) - DIA)).length,
-    equipe: fichas.filter((f) => f.respondido_por === 'Equipe').length, semNome: fichas.filter((f) => f.primeira_resposta_em && !f.respondido_por).length,
-  };
-  const abertasNovas = dem.filter((o) => !['resolvida', 'descartada'].includes(o.status));
-  const depois = {
-    total: dem.filter((o) => o.status !== 'descartada').length, abertas: abertasNovas.length, concluidas: dem.filter((o) => o.status === 'resolvida').length,
-    semResp: abertasNovas.filter((o) => !o.primeira_resposta_em).length, med: mediana(dem.map((o) => respMin(o.aberta_em, o.primeira_resposta_em)).filter((x) => x != null && x >= 0)),
-    datasErradas: evs.filter((e) => e.prazo && new Date(e.prazo) < new Date(e.quando) - 3600000).length,
-    equipe: dem.filter((o) => o.respondido_por === 'Equipe').length, semNome: dem.filter((o) => o.primeira_resposta_em && !o.respondido_por).length,
-  };
-  const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '—');
+  // indicadores (sem nota e sem remuneração: só contagens e tempos)
+  const grupo = (lista, chave) => { const m = new Map(); for (const x of lista) { const k = chave(x) || 'Sem responsável'; if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return m; };
+  const medOuVazio = (v, f = (x) => Math.round(x)) => (v == null ? '' : f(v));
+  const indCarteira = (rotuloCol, mapa) => [...mapa.entries()].map(([k, l]) => {
+    const ab = l.filter((o) => !FECHADOS.includes(o.status));
+    return { [rotuloCol]: k, ocorrencias_validas: l.length, de_moradores: l.filter((o) => !o.aberta_pela_equipe).length, abertas_pela_equipe: l.filter((o) => o.aberta_pela_equipe).length,
+      resolvidas: l.filter(ehResolvida).length, pct_resolvidas: pct(l.filter(ehResolvida).length, l.length), abertas: ab.length, sem_atendimento: ab.filter(ehSem).length,
+      aguardando_terceiros_ou_aprovacao: ab.filter((o) => ['aguardando_terceiros', 'aguardando_aprovacao', 'agendado'].includes(o.status)).length,
+      mediana_min_1a_resposta: medOuVazio(mediana(l.filter((o) => !o.aberta_pela_equipe).map((o) => respMin(o.aberta_em, o.primeira_resposta_em)).filter((x) => x != null && x >= 0))),
+      mediana_horas_resolucao: medOuVazio(mediana(l.filter(ehResolvida).map((o) => respMin(o.aberta_em, o.resolvida_em)).filter((x) => x != null && x >= 0)), (x) => Math.round(x / 6) / 10),
+      cobrancas_de_moradores: l.reduce((s, o) => s + (o.cobrancas || 0), 0), reaberturas: l.filter((o) => o.reaberta).length, a_validar: l.filter((o) => o.validar).length };
+  }).sort((a, b) => b.ocorrencias_validas - a.ocorrencias_validas);
+  const porCarteira = indCarteira('carteira', grupo(validas, (o) => o.responsavel));
+  const porCondominio = indCarteira('condominio', grupo(validas, (o) => o.condo_nome)).map((l) => ({ ...l, carteira: (validas.find((o) => o.condo_nome === l.condominio) || {}).responsavel || '' }));
+  const pessoas = [...new Set(evs.filter((e) => e.de === 'equipe').map((e) => e.autor))];
+  const individuais = pessoas.map((p) => {
+    const meus = evs.filter((e) => e.de === 'equipe' && e.autor === p);
+    const cp = compromissos.filter((c) => c.funcionario === p);
+    const prim = validas.filter((o) => !o.aberta_pela_equipe && o.respondido_por === p); // resposta a reclamação; tarefa aberta pelo próprio funcionário não conta
+    const abri = validas.filter((o) => o.aberta_pela_equipe && o.aberta_por === p);
+    return { funcionario: p, ocorrencias_em_que_atuou: new Set(meus.map((e) => e.ocorrencia)).size, primeiras_respostas: prim.length,
+      mediana_min_1a_resposta: medOuVazio(mediana(prim.map((o) => respMin(o.aberta_em, o.primeira_resposta_em)).filter((x) => x != null && x >= 0))),
+      resolucoes_informadas: meus.filter((e) => e.tipo === 'resolucao').length, atualizacoes_dadas: meus.filter((e) => e.tipo === 'atualizacao' || e.tipo === 'execucao').length,
+      respostas_sem_tarefa: meus.filter((e) => e.tipo === 'resposta').length, intencoes: meus.filter((e) => e.tipo === 'intencao').length,
+      compromissos: cp.length, com_prazo_expresso: cp.filter((c) => c.tipo_de_prazo === 'expresso').length, cumpridos_no_prazo: cp.filter((c) => c.situacao === 'Cumprido no prazo').length,
+      cumpridos_com_atraso: cp.filter((c) => c.situacao === 'Cumprido com atraso').length, vencidos_sem_retorno: cp.filter((c) => c.situacao === 'Vencido, sem retorno').length,
+      ocorrencias_abertas_por_iniciativa: abri.length };
+  }).sort((a, b) => b.ocorrencias_em_que_atuou - a.ocorrencias_em_que_atuou);
+  const preventiva = pessoas.map((p) => {
+    const abri = validas.filter((o) => o.aberta_pela_equipe && o.aberta_por === p);
+    const n = (og) => abri.filter((o) => o.origem === og).length;
+    return { funcionario: p, abertas_por_iniciativa: abri.length, problemas_identificados_preventivamente: n('preventiva'), providencias_de_vistoria: n('vistoria'), manutencoes_programadas: n('manutencao_programada'),
+      obrigacoes_administrativas: n('obrigacao_administrativa'), resolvidas_das_preventivas_e_vistoria: abri.filter((o) => ['preventiva', 'vistoria'].includes(o.origem) && ehResolvida(o)).length,
+      primeiras_respostas_a_reclamacoes: validas.filter((o) => !o.aberta_pela_equipe && o.respondido_por === p).length };
+  }).filter((l) => l.abertas_por_iniciativa || l.primeiras_respostas_a_reclamacoes)
+    .sort((a, b) => b.problemas_identificados_preventivamente + b.providencias_de_vistoria - a.problemas_identificados_preventivamente - a.providencias_de_vistoria);
+
+  // Ana (IA): indicadores à parte
+  const evIA = evs.filter((e) => e.de === 'ia');
+  const ocIA = [...new Set(evIA.map((e) => e.ocorrencia))].map((i) => ocPorId.get(i)).filter(Boolean);
+  const ana = [['indicador', 'valor'], ['Mensagens da Ana ligadas a ocorrências', evIA.length], ['Ocorrências em que a Ana atuou', ocIA.length],
+    ['Ocorrências em que a Ana respondeu antes de qualquer funcionário', ocIA.filter((o) => !o.primeira_resposta_em || new Date(o.ia_respondeu_em) < new Date(o.primeira_resposta_em)).length],
+    ['Tempo até a resposta da Ana (mediana)', hm(mediana(ocIA.map((o) => respMin(o.aberta_em, o.ia_respondeu_em)).filter((x) => x != null && x >= 0)))],
+    ['Ocorrências com a Ana que depois tiveram funcionário', ocIA.filter((o) => o.primeira_resposta_em).length],
+    ['Ocorrências com a Ana já resolvidas', ocIA.filter(ehResolvida).length], ['Compromissos escritos pela Ana (não contam para funcionários)', evIA.filter((e) => e.tipo === 'compromisso').length],
+    ...Object.entries(evIA.reduce((m, e) => { m[e.tipo] = (m[e.tipo] || 0) + 1; return m; }, {})).map(([k, v]) => [`Eventos da Ana: ${k}`, v])];
+
+  // comparativo das três versões
+  const v0 = { total: fichas.filter((f) => f.status !== 'descartada').length, abertas: abertasHist.length, resolvidas: fichas.filter((f) => f.status === 'concluida').length,
+    sem: abertasHist.filter((f) => !f.primeira_resposta_em).length, med: mediana(fichas.map((f) => respMin(f.aberta_em, f.primeira_resposta_em)).filter((x) => x != null && x >= 0)),
+    datas: fichas.filter((f) => (f.prazo && new Date(f.prazo) < new Date(f.aberta_em)) || (f.agendado_para && new Date(f.agendado_para) < new Date(f.aberta_em) - DIA)).length,
+    equipe: fichas.filter((f) => f.respondido_por === 'Equipe').length };
+  const v1 = anterior ? await indicadoresExec(anterior) : null;
+  const v2 = await indicadoresExec(ex);
+  const c3 = (rot, a, b, c) => [rot, a, v1 ? b : '(sem execução anterior)', c];
   const comparativo = [
-    ['Indicador', 'Antes (fichas atuais)', 'Depois (ocorrências reprocessadas)'],
-    ['Demandas no período', antes.total, depois.total],
-    ['Abertas', antes.abertas, depois.abertas],
-    ['Concluídas', `${antes.concluidas} (${pct(antes.concluidas, antes.total)})`, `${depois.concluidas} (${pct(depois.concluidas, depois.total)})`],
-    ['Abertas sem nenhuma resposta', antes.semResp, depois.semResp],
-    ['1ª resposta (mediana)', hm(antes.med), hm(depois.med)],
-    ['Datas de prazo/agendamento inválidas', antes.datasErradas, depois.datasErradas],
-    ['1ª resposta atribuída a "Equipe"', antes.equipe, depois.equipe],
-    ['Fichas abertas classificadas como duplicadas', '', classif.filter((l) => l.Classificação === 'Duplicada').length],
-    ['Compromissos identificados', '(não registrado)', compromissos.length],
-    ['Compromissos vencidos sem retorno', '(não registrado)', compromissos.filter((x) => x.Situação === 'Vencido, sem retorno').length],
-    ['Avisos/conversas que não são demanda', '', ocs.filter((o) => o.tipo === 'aviso').length],
-  ];
-  return { ex, desde, fim, comparativo, classif, porFuncionario: tabela('Funcionário'), porCondominio: tabela('Condomínio'), acionaveis, compromissos, ocs, evs,
-    totais: Object.fromEntries(CLASSES.map((c) => [c, classif.filter((l) => l.Classificação === c).length])) };
+    ['indicador', 'v0_fichas_atuais', `v1_auditoria_execucao_${anterior ? anterior.id : '-'}`, `v2_auditoria_execucao_${ex.id}`],
+    c3('Demandas / ocorrências válidas', v0.total, v1?.total, v2.total), c3('Abertas', v0.abertas, v1?.abertas, v2.abertas),
+    c3('Resolvidas', v0.resolvidas, v1?.resolvidas, v2.resolvidas), c3('% resolvidas', pct(v0.resolvidas, v0.total), v1 ? pct(v1.resolvidas, v1.total) : '', pct(v2.resolvidas, v2.total)),
+    c3('Abertas sem nenhum atendimento', v0.sem, v1?.sem, v2.sem), c3('1ª resposta de funcionário (mediana)', hm(v0.med), hm(v1?.med), hm(v2.med)),
+    c3('Datas de prazo/agendamento inválidas', v0.datas, v1?.datas, v2.datas), c3('1ª resposta atribuída a "Equipe"', v0.equipe, v1?.equipe, v2.equipe),
+    c3('Compromissos de funcionários', '(não registrado)', v1?.comp, v2.comp), c3('Compromissos vencidos sem retorno', '(não registrado)', v1?.venc, v2.venc),
+    c3('Descartadas (não exigem atuação)', '', v1?.desc, v2.desc), c3('Ocorrências abertas pela própria equipe', '(misturadas)', v1?.pelaEquipe, v2.pelaEquipe),
+    c3('Com dúvida ou a validar', '', '', ocs.filter((o) => o.validar).length)];
+
+  const ultimoRes = (o) => [...evs].reverse().find((x) => x.ocorrencia === o.id && (x.tipo === 'resolucao' || x.tipo === 'confirmacao_morador')) || {};
+  return { ex, anterior, desde, fim, comparativo, classif, fichasPorCarteira: tabelaFichas('carteira'), efetivas, compromissos, individuais, preventiva, porCarteira, porCondominio, ana,
+    validas: validas.map(linhaOc), descartadas: descartadas.map(linhaOc), insuficientes: validas.filter((o) => o.status === 'informacao_insuficiente').map(linhaOc),
+    aValidar: ocs.filter((o) => o.validar).map(linhaOc),
+    resolvidas: validas.filter(ehResolvida).map((o) => { const e = ultimoRes(o); return { ...linhaOc(o), evidencia_da_resolucao: e.evidencia || '', mensagem_da_resolucao: e.msg_texto || '', id_mensagem_resolucao: e.msg_id || '' }; }),
+    eventos: evs.map((e) => ({ id_ocorrencia: e.ocorrencia, quando: iso(e.quando), autor: e.autor, de: e.de, evento: e.tipo, natureza: e.natureza || '', resumo: e.texto, evidencia: e.evidencia || '',
+      prazo_dito: iso(e.prazo), id_mensagem: e.msg_id, mensagem: e.msg_texto || '' })),
+    totais: Object.fromEntries(CLASSES.map((c) => [c, classif.filter((l) => l.classificacao === c).length])),
+    porStatus: Object.entries(STATUS).map(([k, n]) => [n, validas.filter((o) => o.status === k).length]) };
 }
 
 export async function planilha() {
@@ -397,34 +533,44 @@ export async function planilha() {
   if (!r) return null;
   const wb = XLSX.utils.book_new();
   const aoa = (n, d) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(d), n);
-  const js = (n, d) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.length ? d : [{ Aviso: 'sem dados' }]), n);
+  const js = (n, d) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(d.length ? d : [{ aviso: 'sem dados' }]), n);
   aoa('Leia-me', [
-    ['Auditoria por ocorrência — ambiente separado'], [`Período: ${iso(r.desde)} a ${iso(r.fim)} · execução ${r.ex.id}`], [''],
-    ['Este arquivo vem de um reprocessamento à parte. Nenhuma ficha, prompt ou regra da Ana foi alterado.'],
-    ['Ocorrência = um problema do condomínio. Vários moradores sobre o mesmo problema contam uma vez.'],
-    ['Cada evento aponta a mensagem, o autor e o horário reais. Datas inválidas são recusadas.'],
-    ['A classificação das fichas abertas é uma PROPOSTA para sua validação. Nada é encerrado automaticamente.'],
-    ['Uso restrito aos gestores. Nomes de moradores aparecem só pelo primeiro nome.'], [''],
-    ['Classificação', 'Fichas abertas'], ...Object.entries(r.totais)]);
-  aoa('Comparativo', r.comparativo);
-  js('Auditoria por funcionário', r.porFuncionario);
-  js('Auditoria por condomínio', r.porCondominio);
-  js('Fichas abertas classificadas', r.classif);
-  js('Pendências acionáveis', r.acionaveis);
+    ['Auditoria por ocorrência — ambiente separado (versão 2)'], [`Período: ${iso(r.desde)} a ${iso(r.fim)} · execução ${r.ex.id}${r.anterior ? ` · execução anterior guardada: ${r.anterior.id}` : ''}`], [''],
+    ['Reprocessamento à parte. Nenhuma ficha, mensagem, prompt, configuração ou regra da Ana foi alterado.'],
+    ['Ocorrência = um problema do condomínio. Critério: exige atuação da gestão condominial, com ou sem pedido expresso à Alpha.'],
+    ['Encaminhar, agendar ou iniciar a execução não é resolver. Resolução precisa de trecho de evidência na própria mensagem.'],
+    ['Compromisso = ação concreta e futura assumida. Prazo "expresso" foi dito na mensagem; "interno" = 18h do dia útil seguinte (parâmetro provisório).'],
+    ['A Ana não é funcionária: tem aba própria. Não há notas nem remuneração neste arquivo: só contagens e tempos.'],
+    ['Abas "A validar" e "Informações insuficientes" pedem conferência humana antes de qualquer conclusão.'],
+    ['Colunas com nomes fixos e identificadores (id_ocorrencia, id_mensagem, condo_key) para integração com o Dashboard de Qualidade e Retenção.'],
+    ['Uso restrito aos gestores. Moradores só pelo primeiro nome; telefones, e-mails e CPF mascarados.'], [''],
+    ['Situação das ocorrências válidas', 'quantidade'], ...r.porStatus, [''], ['Fichas atuais abertas, classificadas', 'quantidade'], ...Object.entries(r.totais)]);
+  aoa('Comparativo 3 versões', r.comparativo);
+  js('Ocorrências válidas', r.validas);
+  js('Descartadas e justificativas', r.descartadas);
+  js('Informações insuficientes', r.insuficientes);
+  js('A validar', r.aValidar);
+  js('Gestão preventiva', r.preventiva);
   js('Compromissos', r.compromissos);
-  js('Ocorrências', r.ocs.map((o) => ({ Ocorrência: o.id, Condomínio: o.condo_nome, Problema: o.titulo, Categoria: o.categoria, Urgência: o.urgencia, Tipo: o.tipo, Situação: o.status,
-    'Aberta em': iso(o.aberta_em), 'Aberta por': o.aberta_por, Reclamantes: (o.reclamantes || []).join(', '), 'Responsável do quadro': o.responsavel || '', '1ª resposta em': iso(o.primeira_resposta_em),
-    'Quem respondeu': o.respondido_por || '', 'Resolvida em': iso(o.resolvida_em), 'Quem resolveu': o.resolvido_por || '', Cobranças: o.cobrancas, 'Providência que falta': o.proxima_acao || '' })));
-  js('Eventos', r.evs.map((e) => ({ Ocorrência: e.ocorrencia, Quando: iso(e.quando), Autor: e.autor, De: e.de, Evento: e.tipo, Resumo: e.texto, 'Prazo dito': iso(e.prazo), Mensagem: e.msg_id })));
+  js('Compromissos prazo expresso', r.compromissos.filter((c) => c.tipo_de_prazo === 'expresso'));
+  js('Pendências efetivas', r.efetivas);
+  js('Resolvidas', r.resolvidas);
+  js('Indicadores individuais', r.individuais);
+  js('Indicadores por carteira', r.porCarteira);
+  js('Indicadores por condomínio', r.porCondominio);
+  aoa('Indicadores da Ana', r.ana);
+  js('Fichas atuais classificadas', r.classif);
+  js('Fichas atuais por carteira', r.fichasPorCarteira);
+  js('Eventos', r.eventos);
   const x = br(new Date());
-  return { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), fileName: `Auditoria_ocorrencias_${p2(x.getUTCDate())}-${p2(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}.xlsx`, r };
+  return { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), fileName: `Auditoria_ocorrencias_v2_${p2(x.getUTCDate())}-${p2(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}.xlsx`, r };
 }
 
 export function textoResumo(r) {
   const c = r.comparativo;
-  return `📊 *Auditoria por ocorrência* (ambiente separado, ${iso(r.desde).slice(0, 10)} a ${iso(r.fim).slice(0, 10)})\n\n` +
-    `*Antes → depois*\n${c.slice(1, 8).map((l) => `• ${l[0]}: ${l[1]} → ${l[2]}`).join('\n')}\n\n` +
-    `*Fichas abertas hoje (${r.classif.length}), classificadas*\n${Object.entries(r.totais).map(([k, v]) => `• ${k}: ${v}`).join('\n')}\n\n` +
-    `*Compromissos:* ${r.compromissos.length} · vencidos sem retorno: ${r.compromissos.filter((x) => x.Situação === 'Vencido, sem retorno').length}\n` +
-    `*Pendências acionáveis:* ${r.acionaveis.length}\n\nNada foi alterado nas fichas. O arquivo traz o detalhe por funcionário e por condomínio.`;
+  return `📊 *Auditoria por ocorrência — versão 2* (ambiente separado, ${iso(r.desde).slice(0, 10)} a ${iso(r.fim).slice(0, 10)})\n\n` +
+    `*Fichas atuais → 1ª auditoria → 2ª auditoria*\n${c.slice(1, 7).map((l) => `• ${l[0]}: ${l[1]} → ${l[2]} → ${l[3]}`).join('\n')}\n\n` +
+    `*Situação das ocorrências válidas*\n${r.porStatus.filter((x) => x[1]).map(([k, v]) => `• ${k}: ${v}`).join('\n')}\n\n` +
+    `*Pendências efetivas:* ${r.efetivas.length} · *Compromissos:* ${r.compromissos.length} (prazo expresso: ${r.compromissos.filter((x) => x.tipo_de_prazo === 'expresso').length})\n` +
+    `*Descartadas com justificativa:* ${r.descartadas.length} · *A validar por você:* ${r.aValidar.length}\n\nNada foi alterado nas fichas. Sem notas e sem remuneração: só contagens e tempos.`;
 }
