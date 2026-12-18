@@ -482,6 +482,12 @@ export async function handleCommand(msg, suggestionGroup) {
       if (sub === 'faltando') {
         const a1 = normalize(args[1] || '');
         if (a1 === 'desligar' || a1 === 'ligar') { await setSetting('diario_faltando', a1 === 'ligar' ? 'sim' : 'nao'); await reply(`⏰ Lembrete de sexta-feira, de hora em hora, do que falta vistoriar: *${a1 === 'ligar' ? 'ligado' : 'desligado'}*.`); return true; }
+        const nomes = args.slice(1).join(' ').split(/[,;]+|\s+e\s+/).map((x) => x.trim()).filter(Boolean);
+        if (nomes.length) {
+          const r = await D.enviarFaltando({ so: nomes });
+          await reply(r ? `📤 Cobrança de vistoria reenviada no grupo de: *${nomes.join(', ')}* (${r}).` : `Nada enviado para ${nomes.join(', ')}: ou não falta nenhum condomínio, ou não achei o grupo "Cond. Nome".`);
+          return true;
+        }
         const g = await D.enviarFaltando();
         await reply(g ? `📤 Lista do que falta vistoriar enviada: *${g}*.` : 'Não achei o grupo do resumo geral (!diario grupo = Nome do grupo).');
         return true;

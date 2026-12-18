@@ -265,3 +265,15 @@ export async function quadro1218b() {
     `👁️ *Maria Eustela* continua sendo acompanhado${tinha ? ' (monitoramento religado)' : ''}; fora do quadro e das leituras\n` +
     `➖ *Sol* ${r.length ? 'saiu do quadro' : 'já não estava no quadro'} e das leituras; o grupo continua monitorado normalmente`);
 }
+
+// 18/12/2026: Luiz pediu para reenviar a cobrança de vistoria no grupo do Kesse e do Carlos (depois da troca do quadro).
+export async function reenviarCobranca1218() {
+  const chave = 'reenvio_cobranca_20261218';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-18T21:00:00Z')) return; // só hoje, até 18h
+  await setSetting(chave, new Date().toISOString());
+  const { enviarFaltando } = await import('./diario.js');
+  const r = await enviarFaltando({ so: ['Kesse', 'Carlos'] });
+  await sendToSuggestionGroup(r ? `📤 Cobrança de vistoria reenviada no grupo do Kesse e do Carlos (${r}).`
+    : '⚠️ Não reenviei a cobrança de vistoria para Kesse e Carlos: ou não falta condomínio, ou não achei os grupos "Cond. Kesse" / "Cond. Carlos".');
+}

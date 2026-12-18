@@ -186,20 +186,24 @@ export function textoFaltandoPessoa(p) {
     `📅 *Ainda falta vistoriar*\n${ord.map((n) => `• ${n}`).join('\n')}`;
 }
 // Envia a lista geral no grupo geral e, vistoriador por vistoriador, a lista de cada um no grupo dele (só quem ainda tem pendência).
-export async function enviarFaltando({ individuais = true } = {}) {
+export async function enviarFaltando({ individuais = true, so = null } = {}) {
   const d = await dadosDia();
-  const g = await grupoGeral();
+  // so = ['Kesse', 'Carlos'] → reenvia só no grupo dessas pessoas (sem o grupo geral)
+  const alvo = so && so.length ? so.map((x) => normalize(x)) : null;
+  const g = alvo ? null : await grupoGeral();
   if (g) await sendText(g.jid, textoFaltando(d));
   let n = 0;
   if (individuais) {
     const grupos = await gruposPessoas(d.pessoas.map((p) => p.nome));
     for (const p of d.pessoas) {
       const gp = grupos[normalize(p.nome)];
+      if (alvo && !alvo.includes(normalize(p.nome))) continue;
       if (!gp || !p.pendentes.length) continue;
       await sendText(gp.jid, textoFaltandoPessoa(p));
       n++;
     }
   }
+  if (alvo) return n ? `${n} vistoriador(es)` : '';
   return g ? `${g.name}${individuais ? ` + ${n} vistoriador(es)` : ''}` : (n ? `${n} vistoriador(es)` : null);
 }
 
