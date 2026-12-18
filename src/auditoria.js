@@ -63,14 +63,24 @@ function proximoDiaUtil18(d) {
   x.setUTCHours(18, 0, 0, 0);
   return new Date(x.getTime() + OFFSET);
 }
-const DA_EQUIPE = ['resposta', 'compromisso', 'encaminhamento_terceiro', 'agendamento', 'atualizacao', 'resolucao', 'descarte'];
+const DA_EQUIPE = ['abertura_equipe', 'resposta', 'compromisso', 'encaminhamento_terceiro', 'agendamento', 'atualizacao', 'resolucao', 'descarte'];
 const DO_MORADOR = ['abertura', 'reforco', 'cobranca', 'confirmacao_morador'];
+const EM_ANDAMENTO = /\b(sendo\s+\w+(ad|id)[oa]s?|realizando|em andamento|t[eé]cnico no local|profissional no local|iniciando|come[cç]ando|vou\s+\w+r\b|ir[aá]\s+\w+r\b)/i;
+const CONCLUIDO = /(conclu[ií]d|finaliz|resolvid|funcionando|normalizad|substitu[ií]d[oa]|trocad[oa]|consertad|reparad|instalad[oa]\b(?!\s+novamente)|realizad[oa]|feit[oa]\b|entregue|religad|ajustad|solucion)/i;
+// "bomba sendo instalada", "realizando a substituição": é notícia de andamento, não resolução
+export function tipoEfetivo(tipo, texto) {
+  if (tipo !== 'resolucao') return tipo;
+  const t = String(texto || '');
+  return EM_ANDAMENTO.test(t) && !CONCLUIDO.test(t.replace(/sendo\s+\w+/gi, '')) ? 'atualizacao' : tipo;
+}
+// mensagens da própria IA (Ana) não são de funcionário
+export const daIA = (m) => /assistente virtual|\(ia\)/i.test(m.author_name || '');
 // estado da ocorrência = consequência dos eventos em ordem (a IA não escolhe o status)
 export function estadoPorEventos(evs) {
   let st = 'aberta';
   for (const e of [...evs].sort((a, b) => new Date(a.quando) - new Date(b.quando))) {
     if (['abertura', 'reforco', 'cobranca'].includes(e.tipo)) { if (st === 'resolvida' || st === 'descartada') st = e.tipo === 'abertura' ? st : 'aberta'; }
-    else if (['resposta', 'compromisso', 'atualizacao'].includes(e.tipo)) { if (st === 'aberta') st = 'respondida'; }
+    else if (['abertura_equipe', 'resposta', 'compromisso', 'atualizacao'].includes(e.tipo)) { if (st === 'aberta') st = 'respondida'; }
     else if (e.tipo === 'encaminhamento_terceiro') st = 'aguardando_terceiro';
     else if (e.tipo === 'agendamento') st = 'agendada';
     else if (e.tipo === 'resolucao' || e.tipo === 'confirmacao_morador') st = 'resolvida';
@@ -89,9 +99,16 @@ orçamento, dúvida financeira, 2ª via, reclamação de limpeza). A ocorrência
 - vários moradores falando do MESMO problema = UMA ocorrência (os demais entram como evento "reforco");
 - o mesmo problema que já está na lista de ocorrências abertas NÃO vira ocorrência nova: gere eventos nela;
 - problemas diferentes na mesma mensagem = ocorrências diferentes.
-NÃO é ocorrência (tipo "aviso", ou simplesmente ignore): aviso entre vizinhos sem pedido à administradora ("esqueceram a porta aberta, já fechei"),
-conversa entre moradores, agradecimento, cumprimento, comunicado da Alpha que não nasce de um problema, rotina de vistoria
+NÃO é ocorrência (tipo "aviso", ou simplesmente ignore): mensagem de morador PARA OS VIZINHOS, sem pedir nada à administradora
+("esqueceram a porta aberta, já fechei", "tem um carro na minha vaga, quem colocou pode tirar?", "coloquei o lixo para dentro",
+"os entregadores estão jogando as encomendas no chão", "que saudade da decoração de Natal"), conversa ou opinião entre moradores,
+sugestão sem pedido, agradecimento, cumprimento, comunicado da Alpha que não nasce de um problema, rotina de vistoria
 ("elevador ok", "iluminação ok", "estou no condomínio", "estou saindo").
+É ocorrência mesmo sem citar a Alpha: defeito ou falta em equipamento ou serviço COMUM (portão, elevador, interfone, bomba, água, gás, luz
+da área comum, vazamento, alarme), porque exige providência da administradora.
+TAREFA ASSUMIDA PELA EQUIPE: quando a própria EQUIPE ALPHA levanta um problema ou assume um serviço sem ninguém ter pedido ("vou entrar em
+contato com a empresa do elevador para trocar o telefone", "o botão do elevador está com falha, vou solicitar o reparo"), crie a ocorrência com
+o evento "abertura_equipe" nessa mensagem (e "compromisso" na mesma mensagem, se ela promete agir).
 
 EVENTOS: para cada mensagem que mexe numa ocorrência, um evento com o [id] da mensagem:
 - do MORADOR: "abertura" (primeira mensagem do problema), "reforco" (outra pessoa relata o mesmo problema), "cobranca" (alguém cobra retorno
@@ -99,8 +116,10 @@ EVENTOS: para cada mensagem que mexe numa ocorrência, um evento com o [id] da m
 - da EQUIPE ALPHA: "resposta" (respondeu/explicou), "compromisso" (assumiu fazer algo: "vou verificar", "vou providenciar", "vou solicitar",
   "vou agendar", "retorno em seguida", "na próxima visita providencio"), "encaminhamento_terceiro" (acionou ou depende de técnico, empresa,
   seguradora, concessionária, síndico, assembleia, orçamento de fornecedor), "agendamento" (marcou data para serviço ou visita),
-  "atualizacao" (deu notícia do andamento), "resolucao" (informou que o problema foi resolvido ou o serviço foi feito), "descarte" (não é com a
-  administradora ou perdeu o sentido).
+  "atualizacao" (deu notícia do andamento, inclusive serviço EM ANDAMENTO: "técnico no local", "realizando a troca", "bomba sendo instalada"),
+  "resolucao" (informou que o problema FOI resolvido ou o serviço FOI concluído: "portão funcionando", "torneira substituída", "serviço concluído"),
+  "descarte" (não é com a administradora ou perdeu o sentido), "abertura_equipe" (ver TAREFA ASSUMIDA PELA EQUIPE).
+  "compromisso" exige promessa de AÇÃO FUTURA. Explicar, esclarecer ou informar o que já foi feito é "resposta", não "compromisso".
 Uma mensagem pode gerar mais de um evento (ex.: "compromisso" e "encaminhamento_terceiro"; ou eventos em ocorrências diferentes).
 RESPOSTA COLETIVA: mensagem da EQUIPE ALPHA para o grupo todo ("Prezados moradores", "Pessoal"), sem marcar nem citar quem pediu, VALE como
 evento da ocorrência quando trata do MESMO problema. O que decide é o assunto, não a quem foi dirigida.
@@ -166,6 +185,8 @@ async function gravarLote(exec, c, lote, abertas, r) {
   for (const e of evs) {
     const m = porId.get(String(e.msg_id));
     const equipe = daAlpha(m);
+    if (equipe && daIA(m)) continue; // o que a Ana escreveu não conta como atendimento de funcionário
+    e.tipo = tipoEfetivo(e.tipo, m.text);
     // quem pode gerar o quê: evento de equipe só com mensagem da equipe; evento de morador só com mensagem de morador
     if (equipe !== DA_EQUIPE.includes(e.tipo)) continue;
     let ocId = existentes.get(String(e.oc)) || criadas.get(String(e.oc));
@@ -194,7 +215,7 @@ async function recalcular(exec, id, est) {
   const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1 AND ocorrencia = $2 ORDER BY quando, id`, [exec, id])).rows;
   if (!evs.length) return;
   const status = estadoPorEventos(evs);
-  const prim = evs.find((e) => e.de === 'equipe');
+  const prim = evs.find((e) => e.de === 'equipe' && e.tipo !== 'abertura_equipe') || evs.find((e) => e.de === 'equipe');
   const res = [...evs].reverse().find((e) => e.tipo === 'resolucao' || e.tipo === 'confirmacao_morador');
   const resEquipe = [...evs].reverse().find((e) => e.tipo === 'resolucao');
   // compromisso cumprido = a equipe voltou depois com notícia, agendamento, acionamento de terceiro ou resolução
@@ -278,15 +299,29 @@ export async function relatorio() {
   const ocPorMsg = new Map();
   for (const e of evs) if (!ocPorMsg.has(e.msg_id)) ocPorMsg.set(e.msg_id, e.ocorrencia);
   const dem = ocs.filter((o) => o.tipo === 'demanda');
+  const idsFichas = [...new Set(fichas.flatMap((f) => (f.msg_ids || []).map(String)))];
+  const msgFicha = new Map((idsFichas.length ? (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE id = ANY($1)`, [idsFichas])).rows : []).map((m) => [String(m.id), m]));
+  const evCondo = new Map();
+  for (const e of evs) { const o = ocPorId.get(e.ocorrencia); if (!o) continue; if (!evCondo.has(o.condo_key)) evCondo.set(o.condo_key, []); evCondo.get(o.condo_key).push(e); }
+  const acharOc = (f) => {
+    const direto = (f.msg_ids || []).map((i) => ocPorMsg.get(String(i))).find(Boolean);
+    if (direto) return direto;
+    const m = (f.msg_ids || []).map((i) => msgFicha.get(String(i))).find(Boolean);
+    if (!m) return null;
+    const quem = normalize(autorReal(m));
+    const perto = (evCondo.get(f.condo_key) || []).filter((e) => Math.abs(new Date(e.quando) - new Date(m.ts)) <= 3600000 && normalize(e.autor || '') === quem);
+    perto.sort((a, b) => Math.abs(new Date(a.quando) - new Date(m.ts)) - Math.abs(new Date(b.quando) - new Date(m.ts)));
+    return perto.length ? perto[0].ocorrencia : null;
+  };
 
   // 1) fichas históricas abertas, todas, classificadas (nada é alterado nelas)
   const abertasHist = fichas.filter((f) => ['aberta', 'encaminhada', 'agendada'].includes(f.status));
   const jaVista = new Set();
   const classif = abertasHist.map((f) => {
-    const ocId = (f.msg_ids || []).map((i) => ocPorMsg.get(String(i))).find(Boolean);
+    const ocId = acharOc(f);
     const o = ocId ? ocPorId.get(ocId) : null;
     let classe, motivo;
-    if (!o) { classe = (f.msg_ids || []).length ? 'Aberta indevidamente' : 'Informações insuficientes'; motivo = (f.msg_ids || []).length ? 'a mensagem de abertura não é um pedido à administradora (conferir)' : 'ficha sem mensagem de origem'; }
+    if (!o) { classe = 'Informações insuficientes'; motivo = (f.msg_ids || []).length ? 'não foi possível relacionar a ficha a uma ocorrência do reprocessamento (conferir à mão)' : 'ficha sem mensagem de origem'; }
     else if (o.tipo === 'aviso' || o.status === 'descartada') { classe = 'Aberta indevidamente'; motivo = o.tipo === 'aviso' ? 'aviso ou conversa, sem pedido à Alpha' : 'descartada pela equipe'; }
     else if (jaVista.has(o.id)) { classe = 'Duplicada'; motivo = `mesmo problema da ocorrência ${o.id}: ${o.titulo}`; }
     else if (o.info_insuficiente) { classe = 'Informações insuficientes'; motivo = 'as mensagens não permitem concluir'; }
@@ -314,7 +349,7 @@ export async function relatorio() {
   })).sort((a, b) => b['Dias parado'] - a['Dias parado']);
 
   // 3) compromissos assumidos e cumprimento
-  const compromissos = evs.filter((e) => e.tipo === 'compromisso').map((e) => {
+  const compromissos = evs.filter((e) => e.tipo === 'compromisso' && !/^(assistente|ana)$/i.test(e.autor || '')).map((e) => {
     const o = ocPorId.get(e.ocorrencia) || {};
     const limite = e.prazo || proximoDiaUtil18(e.quando);
     const sit = e.cumprido_em ? (new Date(e.cumprido_em) <= new Date(limite) ? 'Cumprido no prazo' : 'Cumprido com atraso')
