@@ -359,6 +359,23 @@ export async function handleCommand(msg, suggestionGroup) {
       return true;
     }
 
+    case 'gerencial':
+    case 'retrato': {
+      // !gerencial [dias] — ETAPA 0 da inteligência gerencial: só consulta as fichas e mensagens existentes (não grava nada, não usa a IA)
+      const G = await import('./gerencial.js');
+      const dias = Number((args[0] || '').replace(/\D/g, '')) || 30;
+      const { r, texto: t } = await G.textoRetrato(dias);
+      await reply(t);
+      if (r.geral.fichas) {
+        try {
+          const { sendDocument } = await import('./evolution.js');
+          const p = G.planilhaRetrato(r);
+          await sendDocument(msg.chatJid, p.base64, p.fileName, `📈 Retrato gerencial · ${r.geral.validas} fichas · amostra de ${r.amostra.length} para conferir`);
+        } catch (e) { await reply(`⚠️ Não consegui enviar a planilha: ${e.message}`); }
+      }
+      return true;
+    }
+
     case 'persona': {
       // !persona ligar|desligar|ver — identidade e jeito de atender (humanização). Desligar volta exatamente ao comportamento anterior.
       const P = await import('./persona.js');
