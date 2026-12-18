@@ -363,6 +363,25 @@ export async function handleCommand(msg, suggestionGroup) {
     case 'retrato': {
       // !gerencial [dias] — ETAPA 0 da inteligência gerencial: só consulta as fichas e mensagens existentes (não grava nada, não usa a IA)
       const G = await import('./gerencial.js');
+      // dados individuais da equipe: só gestores (quem configurou o grupo com !aqui) podem pedir
+      { const adm = await getList('admins'); const ids = [msg.authorJid, msg.authorAlt].map((j) => String(j || '').split('@')[0].split(':')[0].replace(/\D/g, '')).filter(Boolean);
+        if (!msg.fromMe && !ids.some((i) => adm.includes(i))) { await reply('🔒 O relatório gerencial é restrito aos gestores autorizados.'); return true; } }
+      if (/^exporta/.test(normalize(args[0] || ''))) {
+        // !gerencial exportar [dias] [funcionario Nome] [condominio Nome] — arquivo com fichas, status e mensagens (só consulta)
+        const resto2 = args.slice(1).join(' ');
+        const dd = Number((resto2.match(/\b(\d{1,3})\b/) || [])[1]) || 30;
+        const func = (resto2.match(/funcion[aá]rio\s+([^\s]+)/i) || [])[1] || '';
+        const cond = ((resto2.match(/condom[ií]nio\s+(.+?)(?=\s+funcion[aá]rio\b|$)/i) || [])[1] || '').trim();
+        await reply('📦 Montando a exportação (fichas, status e mensagens). Só consulta, nada é alterado…');
+        try {
+          const { sendDocument } = await import('./evolution.js');
+          const e = await G.exportar({ dias: dd, funcionario: func, condominio: cond });
+          if (!e.fichas) { await reply('Nenhuma ficha nesse recorte. Confira o nome do funcionário ou do condomínio.'); return true; }
+          await sendDocument(msg.chatJid, e.base64, e.fileName, `📦 Exportação gerencial · ${e.fichas} fichas · ${e.mensagens} mensagens · ${e.dias} dias${func ? ` · ${func}` : ''}${cond ? ` · ${cond}` : ''}`);
+          await reply(`📦 Enviado: ${e.fichas} fichas, ${e.eventos} mudanças de status e ${e.mensagens} mensagens.\nUso restrito: o arquivo tem mensagens de moradores (primeiro nome, sem telefones). Não repassar.`);
+        } catch (err) { await reply(`⚠️ Não consegui exportar: ${err.message}`); }
+        return true;
+      }
       const dias = Number((args[0] || '').replace(/\D/g, '')) || 30;
       const { r, texto: t } = await G.textoRetrato(dias);
       await reply(t);

@@ -5,6 +5,7 @@
 import XLSX from 'xlsx';
 import { pool } from './db.js';
 import { horasUteis } from './atendimento.js';
+import { daAlpha } from './demandas.js';
 
 const q = (sql, p) => pool.query(sql, p);
 const OFFSET = 3 * 3600 * 1000;
@@ -112,4 +113,57 @@ export function planilhaRetrato(r) {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(r.itens.length ? r.itens.map(linha) : [{ Aviso: 'sem fichas' }]), 'Todas as fichas');
   const x = br(new Date());
   return { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), fileName: `Retrato gerencial ${d2(x.getUTCDate())}-${d2(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}.xlsx` };
+}
+
+// ---------- exportação para análise (autorizada pelo Luiz em 18/12/2026) ----------
+// SÓ CONSULTA: não grava nada, não usa a IA, não altera fichas, prompts nem a Ana. Uma consulta de fichas e uma de mensagens, com teto.
+// Dados pessoais: só o primeiro nome do morador; telefones, e-mails e CPF/CNPJ escritos nas mensagens são mascarados.
+const primeiroNome = (n) => String(n || '').trim().split(/\s+/)[0] || 'Morador';
+const mascarar = (t) => String(t || '')
+  .replace(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g, '[CPF]').replace(/\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g, '[CNPJ]')
+  .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[e-mail]').replace(/(?:\+?55\s?)?\(?\b\d{2}\)?[\s.-]?9?\d{4}[\s.-]?\d{4}\b/g, '[telefone]');
+
+// Filtros: período (dias), funcionário (responsável do quadro OU quem deu a 1ª resposta) e condomínio (parte do nome).
+export async function exportar({ dias = 30, funcionario = '', condominio = '' } = {}) {
+  dias = Math.max(7, Math.min(120, Number(dias) || 30));
+  const iso = (d) => (d ? br(d).toISOString().slice(0, 16).replace('T', ' ') : '');
+  const nz = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  let fichas = (await q(`SELECT * FROM demandas WHERE aberta_em > now() - ($1 || ' days')::interval ORDER BY id`, [String(dias)])).rows;
+  if (funcionario) fichas = fichas.filter((f) => nz(f.responsavel).startsWith(nz(funcionario)) || nz(f.respondido_por).startsWith(nz(funcionario)));
+  if (condominio) fichas = fichas.filter((f) => nz(f.condo_nome).includes(nz(condominio)));
+  const condos = [...new Set(fichas.map((f) => f.condo_key).filter(Boolean))];
+  // mensagens: só dos condomínios que têm ficha no recorte, do período (+2 dias de folga), em ordem cronológica; teto de 60 mil linhas
+  const msgs = condos.length ? (await q(
+    `SELECT m.id, m.ts, m.chat_jid, m.author_name, m.from_me, m.text, m.quoted_id, c.kind, c.condo_name, c.condo_key
+     FROM messages m JOIN chats c ON c.jid = m.chat_jid
+     WHERE c.condo_key = ANY($2) AND c.kind IN ('moradores','sindico','conselho') AND m.ts > now() - (($1::int + 2) || ' days')::interval AND LENGTH(COALESCE(m.text,'')) > 0
+     ORDER BY c.condo_key, m.ts LIMIT 60000`, [String(dias), condos])).rows : [];
+  const grupoNum = new Map(); // identifica o grupo sem expor o identificador do WhatsApp
+  const g = (jid) => { if (!grupoNum.has(jid)) grupoNum.set(jid, grupoNum.size + 1); return grupoNum.get(jid); };
+  const fichaDaMsg = new Map();
+  for (const f of fichas) for (const id of f.msg_ids || []) fichaDaMsg.set(id, [...(fichaDaMsg.get(id) || []), f.id]);
+  const L = (s, n) => String(s || '').slice(0, n);
+  const tipo = (m) => (m.author_name === IA ? 'ia' : daAlpha(m) ? 'equipe' : 'morador');
+  const abaF = fichas.map((f) => ({ ficha: f.id, condominio: f.condo_nome, grupo: f.chat_jid ? g(f.chat_jid) : '', titulo: f.titulo, detalhe: mascarar(f.detalhe),
+    categoria: f.categoria || '', urgencia: f.urgencia || '', autor: primeiroNome(f.autor), aberta_em: iso(f.aberta_em), prazo: iso(f.prazo), status: f.status,
+    responsavel_quadro: f.responsavel || '', primeira_resposta_em: iso(f.primeira_resposta_em), respondido_por: f.respondido_por || '', cobrancas: f.cobrancas || 0,
+    promessa: mascarar(f.promessa), agendado_para: iso(f.agendado_para), concluida_em: iso(f.concluida_em), conclusao: mascarar(f.conclusao), atualizado_em: iso(f.atualizado_em),
+    msg_ids: (f.msg_ids || []).join(' ') }));
+  // alterações de status e registros de conclusão, uma linha por evento (o horário é o do processamento, não o da mensagem)
+  const abaH = fichas.flatMap((f) => (Array.isArray(f.historico) ? f.historico : []).map((h) => ({ ficha: f.id, condominio: f.condo_nome,
+    registrado_em: iso(h.em), evento: h.ev || '', texto: mascarar(L(h.txt, 500)) })));
+  const abaM = msgs.map((m) => { const de = tipo(m); return { id: m.id, quando: iso(m.ts), condominio: m.condo_name || '', grupo: g(m.chat_jid), tipo_grupo: m.kind,
+    autor: de === 'morador' ? primeiroNome(m.author_name) : (m.author_name || 'Equipe'), de, responde_a: m.quoted_id || '',
+    fichas: (fichaDaMsg.get(m.id) || []).join(' '), texto: mascarar(L(m.text, 1500)) }; });
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Exportação para análise gerencial (uso restrito aos gestores)'], ['Período', `últimos ${dias} dias`],
+    ['Funcionário', funcionario || 'todos'], ['Condomínio', condominio || 'todos'], ['Gerado em', iso(new Date())], ['Fichas', abaF.length], ['Eventos de status', abaH.length],
+    ['Mensagens', abaM.length], ['Horários', 'Brasília'], ['Dados pessoais', 'Sem telefones nem identificadores do WhatsApp; morador só pelo primeiro nome; telefone, e-mail, CPF e CNPJ escritos nas mensagens foram mascarados.'],
+    ['Como ler', 'Mensagens em ordem cronológica por condomínio. A coluna "fichas" diz a que ficha a mensagem foi ligada; "de" diz se é morador, equipe ou IA; "responde_a" é o id da mensagem citada.']]), 'Leia-me');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(abaF.length ? abaF : [{ aviso: 'sem fichas' }]), 'Fichas');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(abaH.length ? abaH : [{ aviso: 'sem eventos' }]), 'Status');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(abaM.length ? abaM : [{ aviso: 'sem mensagens' }]), 'Mensagens');
+  const x = br(new Date());
+  return { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx', compression: true }), fichas: abaF.length, mensagens: abaM.length, eventos: abaH.length, dias,
+    fileName: `Exportacao gerencial ${d2(x.getUTCDate())}-${d2(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}.xlsx` };
 }
