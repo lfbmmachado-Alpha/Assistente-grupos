@@ -46,8 +46,8 @@ export async function initVisitas() {
 export async function ajustarOrdinarias() {
   await q(`
     WITH cand AS (
-      SELECT v.id, v.condo_key, date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') AS sem,
-             ROW_NUMBER() OVER (PARTITION BY v.condo_key, date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo')
+      SELECT v.id, v.condo_key, (CASE WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END) AS sem,
+             ROW_NUMBER() OVER (PARTITION BY v.condo_key, (CASE WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END)
                                 ORDER BY COALESCE(v.entrada, v.saida, v.ultima_atividade)) AS ordem
       FROM visitas v
       WHERE v.tipo <> 'ordinaria'
@@ -56,7 +56,7 @@ export async function ajustarOrdinarias() {
     WHERE id IN (
       SELECT c.id FROM cand c WHERE c.ordem = 1 AND NOT EXISTS (
         SELECT 1 FROM visitas o WHERE o.condo_key = c.condo_key AND o.tipo = 'ordinaria'
-          AND date_trunc('week', COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') = c.sem))`);
+          AND (CASE WHEN (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END) = c.sem))`);
 }
 
 async function criarTabelas() {
@@ -97,12 +97,23 @@ const dataLonga = (d) => fmt(d, { day: '2-digit', month: '2-digit', year: 'numer
 const diaBR = (d) => dataLonga(d);
 export { diaBR };
 
-// Semana de segunda 00:00 a domingo 23:59 (horário de Brasília). offset -1 = semana passada
+// Semana de DOMINGO 00:00 a SÁBADO 23:59 (horário de Brasília), a partir de 20/12/2026 (pedido do Luiz: há vistoria aos domingos).
+// Antes dessa data valia segunda a domingo: o histórico continua contado como era, e a última semana antiga vai de 14/12 a 19/12.
+// offset -1 = semana passada
+export const CORTE_SEMANA = new Date(Date.UTC(2026, 11, 20) + OFFSET); // domingo 20/12/2026 00:00 de Brasília
 export function semana(offset = 0, ref = new Date()) {
   const br = new Date(ref.getTime() - OFFSET);
-  const dow = (br.getUTCDay() + 6) % 7; // 0 = segunda
+  const DIA = 86400000;
+  if (ref.getTime() >= CORTE_SEMANA.getTime()) {
+    const inicio = new Date(Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate() - br.getUTCDay() + offset * 7) + OFFSET); // 0 = domingo
+    if (inicio.getTime() >= CORTE_SEMANA.getTime()) return { inicio, fim: new Date(inicio.getTime() + 7 * DIA) };
+    // caiu antes da mudança: devolve a semana antiga (segunda a domingo) correspondente, cortada em 20/12
+    const seg = new Date(inicio.getTime() + DIA);
+    return { inicio: seg, fim: new Date(Math.min(seg.getTime() + 7 * DIA, CORTE_SEMANA.getTime())) };
+  }
+  const dow = (br.getUTCDay() + 6) % 7; // 0 = segunda (regra antiga)
   const inicio = new Date(Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate() - dow + offset * 7) + OFFSET);
-  return { inicio, fim: new Date(inicio.getTime() + 7 * 86400000) };
+  return { inicio, fim: new Date(Math.min(inicio.getTime() + 7 * DIA, Math.max(CORTE_SEMANA.getTime(), inicio.getTime() + DIA))) };
 }
 function agoraBR() {
   const br = new Date(Date.now() - OFFSET);

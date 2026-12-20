@@ -59,7 +59,7 @@ export async function dadosDia() {
       extras: doDia.filter((v) => v.tipo !== 'ordinaria').map((v) => ({ linha: `• ${nomeDe(v.condo_key)} — ${faixa(v)}${v.motivo ? ` · ${v.motivo}` : ''}${quemFoi(v)}`, est: !!v.saida_estimada })),
     };
   });
-  return { inicio, fimSemana: new Date(fim.getTime() - 3 * 86400000), pessoas }; // semana mostrada de segunda a sexta
+  return { inicio, fimSemana: new Date(fim.getTime() - 86400000), pessoas }; // semana mostrada de domingo a sábado
 }
 
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);

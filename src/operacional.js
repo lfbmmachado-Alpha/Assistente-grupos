@@ -57,6 +57,22 @@ export async function dadosOperacionais(pergunta = '') {
   const ref = (v) => new Date(v.entrada || v.saida || v.ultima_atividade);
   const partes = [];
 
+  // 0) HOJE e ONTEM, ida por ida. Sem isto a pergunta "quantas vistorias hoje?" dependia das listas por pessoa, que cortavam as idas mais recentes.
+  {
+    const hojeS = dia(new Date());
+    const ontemS = dia(new Date(Date.now() - 86400000));
+    const linha = (v) => {
+      const faixa = v.origem === 'lista' || !v.entrada ? 'sem horário' : `${hm(v.entrada)}–${v.saida ? hm(v.saida) + (v.saida_estimada ? '*' : '') : 'em andamento'}`;
+      return `  ${(v.vistoriador || 'Equipe').split(' ')[0]} · ${v.condo_nome} · ${v.tipo === 'ordinaria' ? 'vistoria da semana' : 'ida extra (o condomínio já tinha vistoria nesta semana)'} · ${faixa}${v.motivo && !/^vistoria$/i.test(v.motivo.trim()) ? ` · ${v.motivo}` : ''}`;
+    };
+    for (const [rot, d] of [['HOJE', hojeS], ['ONTEM', ontemS]]) {
+      const l = vis.filter((v) => dia(ref(v)) === d);
+      const nv = l.filter((v) => v.tipo === 'ordinaria').length;
+      partes.push(`IDAS A CONDOMÍNIOS ${rot} (${DIAS[br(new Date(d + 'T12:00:00Z')).getUTCDay()]} ${d.slice(8, 10)}/${d.slice(5, 7)}): ` +
+        (l.length ? `TOTAL = ${l.length} ida(s): ${nv} vistoria(s) da semana + ${l.length - nv} ida(s) extra(s). Liste TODAS ao responder sobre ${rot.toLowerCase()}, dizendo o condomínio e quem foi:\n${l.map(linha).join('\n')}` : 'nenhuma ida registrada'));
+    }
+    partes.push('Ao responder "quantas vistorias hoje/ontem": toda ida ao condomínio é trabalho feito. Informe o total de idas e separe vistoria da semana de ida extra; nunca responda "nenhuma" se houver idas extras.\n');
+  }
   // 1) vistorias e idas por pessoa, nos 4 períodos
   partes.push('VISTORIAS E IDAS POR PESSOA (quem foi ao condomínio). "horas em condomínio" = soma do tempo dentro dos condomínios; ' +
     '"jornada em campo" = da 1ª entrada à última saída de cada dia, somada; "*" = parte com saída estimada (10 min após a última mensagem).');
@@ -95,11 +111,12 @@ export async function dadosOperacionais(pergunta = '') {
     for (const n of alvo) {
       const l = vis.filter((v) => ref(v) >= p.ini && ref(v) < p.fim && (v.vistoriador || '').split(' ')[0] === n);
       if (!l.length) continue;
-      partes.push(`\nIDAS DE ${n.toUpperCase()} — ${p.nome}:\n` + l.slice(0, limite).map((v) => {
+      // as mais recentes primeiro na escolha: o corte nunca pode esconder as idas de hoje
+      partes.push(`\nIDAS DE ${n.toUpperCase()} — ${p.nome}:\n` + l.slice(-limite).map((v) => {
         const r0 = ref(v);
         const faixa = v.origem === 'lista' || !v.entrada ? 'sem horário' : `${hm(v.entrada)}–${v.saida ? hm(v.saida) + (v.saida_estimada ? '*' : '') : 'em andamento'}`;
         return `  ${DIAS[br(r0).getUTCDay()]} ${dm(r0)} ${v.condo_nome} · ${v.tipo === 'ordinaria' ? 'vistoria' : 'ida extra'} · ${faixa}${v.motivo && !/^vistoria$/i.test(v.motivo.trim()) ? ` · ${v.motivo}` : ''}`;
-      }).join('\n') + (l.length > limite ? `\n  … e mais ${l.length - limite}` : ''));
+      }).join('\n') + (l.length > limite ? `\n  … e mais ${l.length - limite} anteriores, não listadas` : ''));
     }
   }
 
