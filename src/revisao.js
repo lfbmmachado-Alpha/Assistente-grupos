@@ -277,3 +277,17 @@ export async function reenviarCobranca1218() {
   await sendToSuggestionGroup(r ? `📤 Cobrança de vistoria reenviada no grupo do Kesse e do Carlos (${r}).`
     : '⚠️ Não reenviei a cobrança de vistoria para Kesse e Carlos: ou não falta condomínio, ou não achei os grupos "Cond. Kesse" / "Cond. Carlos".');
 }
+
+// 20/12/2026: idas gravadas em nome do telefone da Alpha passam para quem assinou as mensagens (últimos 14 dias). Roda uma vez.
+export async function portador1220() {
+  const chave = 'portador_20261220';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-30T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const { corrigirPortador, ajustarOrdinarias } = await import('./visitas.js');
+  const l = await corrigirPortador(14);
+  await ajustarOrdinarias().catch(() => {});
+  await sendToSuggestionGroup(l.length
+    ? `📱 *Telefone da Alpha:* agora vale quem assina a mensagem. Corrigi ${l.length} ida(s) dos últimos 14 dias:\n${l.slice(0, 40).map((x) => `• ${x}`).join('\n')}${l.length > 40 ? `\n… e mais ${l.length - 40}` : ''}`
+    : '📱 *Telefone da Alpha:* agora vale quem assina a mensagem. Não encontrei idas antigas para corrigir.');
+}

@@ -131,10 +131,60 @@ export function variantesTelefone(tel) {
   return [...v];
 }
 
+// ---------- telefone compartilhado da Alpha: quem foi é quem ASSINA a mensagem (pedido do Luiz, 20/12/2026) ----------
+// "Att Samuel Henrique *Alpha Administradora*", "Samuel - Alpha Administradora", "Janaína\n*Alpha Administradora*" → Samuel / Janaína
+const NAO_NOME = /^(prezad[oa]s?|atenciosamente|att|obrigad[oa]|equipe|pessoal|senhor(es|a)?|moradores|abra[cç]os?|grat[oa]|alpha|administradora|assistente|bom|boa)$/i;
+export function assinatura(texto) {
+  const fim = String(texto || '').trim().slice(-220);
+  const m = fim.match(/\bAtt\b[\s:.,;*_-]*([A-ZÀ-Ú][a-zà-ú]+)/) ||
+    fim.match(/(?:^|[\n.!?])[\s*_]*([A-ZÀ-Ú][a-zà-ú]+)(?:[ \t]+[A-ZÀ-Ú][a-zà-ú]+){0,2}[\s*_]*[,\-–|·]?[\s*_]*[Aa]lpha[ \t]+(?:[Aa]dministradora|[Cc]ondom[ií]nios)/);
+  const nome = m ? m[1] : null;
+  return nome && !NAO_NOME.test(nome) ? nome : null;
+}
+// o número é o telefone geral da Alpha (nome "Alpha Administradora") ou o próprio número da assistente
+// (o que a própria assistente escreve nunca é de um vistoriador)
+const compartilhado = (msg) => !/assistente virtual|\(ia\)/i.test(msg.authorName || '') && (!!msg.fromMe || /alpha\s*(administradora|condom)/i.test(msg.authorName || ''));
+async function assinante(msg) {
+  const a = assinatura(msg.text);
+  if (!a) return null;
+  try { const { nomePersona } = await import('./persona.js'); if (normalize(a) === normalize(await nomePersona())) return null; } catch {}
+  return (await vistoriadorPeloNome(a)) || a;
+}
 export async function nomeVistoriador(msg) {
+  const ts = new Date(msg.ts || Date.now()).getTime();
+  // 1) quem assina a mensagem: vale sempre, e define quem está com o telefone da Alpha naquele dia
+  const a = await assinante(msg);
+  if (a) {
+    if (compartilhado(msg)) await setSetting('alpha_portador', JSON.stringify({ nome: a, em: ts }));
+    return a;
+  }
+  // 2) telefone da Alpha sem assinatura (foto, "portão ok"): vale quem assinou por último nas 14 horas anteriores
+  if (compartilhado(msg)) {
+    try { const p = JSON.parse(await getSetting('alpha_portador', 'null')); if (p && ts >= p.em && ts - p.em <= 14 * 3600000) return p.nome; } catch {}
+  }
   const vist = await getVistoriadores();
   for (const id of [digitos(msg.authorAlt), digitos(msg.authorJid)].filter(Boolean)) if (vist[id]) return vist[id];
   return (await vistoriadorPeloNome(msg.authorName)) || (msg.authorName || 'Equipe').split(' ')[0];
+}
+
+// Corrige idas já gravadas em nome do telefone ("Alpha", "Equipe"): procura a assinatura nas mensagens da própria visita.
+export async function corrigirPortador(dias = 14) {
+  const nomes = (await q(`SELECT DISTINCT vistoriador FROM carteira WHERE ativo AND vistoriador IS NOT NULL`)).rows.map((r) => normalize(r.vistoriador).split(' ')[0]);
+  const vis = (await q(`SELECT * FROM visitas WHERE COALESCE(entrada, saida, ultima_atividade) > now() - ($1 || ' days')::interval ORDER BY COALESCE(entrada, saida, ultima_atividade)`, [String(dias)])).rows;
+  const feitas = [];
+  for (const v of vis) {
+    if (nomes.includes(normalize(v.vistoriador || '').split(' ')[0])) continue; // já está no nome de um vistoriador
+    const ini = new Date(new Date(v.entrada || v.ultima_atividade || v.saida).getTime() - 10 * 60000);
+    const fim = new Date(new Date(v.saida || v.ultima_atividade || v.entrada).getTime() + 20 * 60000);
+    const ms = (await q(`SELECT m.text, m.author_name, m.from_me FROM messages m JOIN chats c ON c.jid = m.chat_jid
+      WHERE c.condo_key = $1 AND m.ts >= $2 AND m.ts <= $3 ORDER BY m.ts`, [v.condo_key, ini, fim])).rows;
+    let quem = null;
+    for (const m of ms) { if (!(m.from_me || /alpha\s*(administradora|condom)/i.test(m.author_name || ''))) continue; quem = await assinante({ text: m.text }); if (quem) break; }
+    if (!quem || normalize(quem) === normalize(v.vistoriador || '')) continue;
+    await q(`UPDATE visitas SET vistoriador = $2 WHERE id = $1`, [v.id, quem]);
+    feitas.push(`${v.condo_nome}: ${v.vistoriador || '-'} → ${quem}`);
+  }
+  return feitas;
 }
 
 // Nome do WhatsApp começa com o nome de um vistoriador do quadro? ("Ederson Silva" → Ederson)
@@ -851,12 +901,12 @@ export async function reprocessarSemana(offset = 0) {
   let lidas = 0;
   const antes = (await q(`SELECT COUNT(*)::int AS n FROM visitas`)).rows[0].n;
   for (const m of msgs) {
-    const doVist = nomes.includes(normalize(m.author_name || '').split(' ')[0]);
+    const doVist = nomes.includes(normalize(m.author_name || '').split(' ')[0]) || nomes.includes(normalize(assinatura(m.text) || ''));
     if (!m.from_me && !doVist && !AVISO_VISITA.test(m.text || '')) continue;
     lidas++;
     try {
       await processarVisita({ name: m.chat_name, condo_name: m.condo_name, kind: m.chat_kind }, m.condo_key,
-        { text: m.text, ts: new Date(m.ts), authorName: m.author_name, authorJid: m.author_jid, authorAlt: '', equipe: m.from_me });
+        { text: m.text, ts: new Date(m.ts), authorName: m.author_name, authorJid: m.author_jid, authorAlt: '', equipe: m.from_me, fromMe: m.from_me });
     } catch (e) { console.error('[visita] reprocessar', e.message); }
   }
   await consolidarDuplicadas().catch(() => {});
@@ -956,7 +1006,9 @@ export async function verificarSemana(offset = 0, { aoProgresso } = {}) {
         const provas = doDia.filter((m) => daEquipe(m) && (temPresenca(m.text || '') || /^\[(imagem|vídeo)\]/.test(String(m.text || '').trim())));
         if (!provas.length) { console.log(`[verificar] ${it.nome} ${v.data}: sem prova de presença da equipe, não registrada`); continue; }
         // quem foi: o vistoriador do quadro, se a IA indicou um; senão, o autor da mensagem da equipe
-        v.quem = quemEquipe || String(provas[0].author_name || 'Equipe').replace(/[-–|·]?\s*alpha.*$/i, '').trim() || 'Equipe';
+        // telefone da Alpha: quem foi é quem assina alguma das mensagens de prova
+        let assinou = null; for (const m of provas) { assinou = await assinante({ text: m.text }); if (assinou) break; }
+        v.quem = quemEquipe || assinou || String(provas[0].author_name || 'Equipe').replace(/[-–|·]?\s*alpha.*$/i, '').trim() || 'Equipe';
         const entrada = dataHoraBR(v.data, v.entrada);
         if (isNaN(entrada) || entrada < inicio || entrada >= fim) continue;
         const saida = v.saida && /\d/.test(v.saida) ? dataHoraBR(v.data, v.saida) : null;

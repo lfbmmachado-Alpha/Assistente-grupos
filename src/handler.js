@@ -11,7 +11,7 @@ import { parseMessage } from './parse.js';
 import { analisar, transcrever } from './gemini.js';
 import { handleCommand } from './commands.js';
 import { registrarExemplo, exemplosPara, fatosDo, docsDo } from './knowledge.js';
-import { processarVisita, vistoriadorPeloNome, AVISO_VISITA } from './visitas.js';
+import { processarVisita, vistoriadorPeloNome, AVISO_VISITA, assinatura } from './visitas.js';
 import { situacaoEstudo } from './estudo.js';
 import { tratarResposta, perguntarNaoIdentificados, respostaVinculos } from './identificar.js';
 import { conversar } from './consulta.js';
@@ -154,8 +154,10 @@ async function processar(d) {
   const ok = grupoTeste || (await permitido(chat, condoKey));
   // Controle de vistorias: mensagens da equipe em QUALQUER grupo de condomínio (independe do modo teste)
   // equipe reconhecida, ou nome do WhatsApp igual ao de um vistoriador do quadro (a IA confirma pelo conteúdo)
-  const ehVisita = !grupoTeste && msg.isGroup && !msg.fromMe && !!condoKey && chat.kind !== 'outro' &&
-    (msg.equipe || AVISO_VISITA.test(msg.text) || !!(await vistoriadorPeloNome(msg.authorName)));
+  // mensagem escrita À MÃO no telefone da Alpha e assinada por um vistoriador do quadro também conta ("Att Samuel *Alpha Administradora*")
+  const assinadaPorVistoriador = !!(await vistoriadorPeloNome(assinatura(msg.text) || ''));
+  const ehVisita = !grupoTeste && msg.isGroup && (!msg.fromMe || assinadaPorVistoriador) && !!condoKey && chat.kind !== 'outro' &&
+    (msg.equipe || assinadaPorVistoriador || AVISO_VISITA.test(msg.text) || !!(await vistoriadorPeloNome(msg.authorName)));
   console.log(`[recebida] ${chat.kind} "${chat.name || msg.chatJid}" condo=${condoKey || '-'} equipe=${msg.equipe} ${ok ? 'MONITORADO' : ehVisita ? 'só vistoria' : 'ignorado'}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
   // Grupos de condomínio (mesmo fora do teste) sempre têm as mensagens guardadas: a conferência de vistorias precisa delas
   const grupoCondo = msg.isGroup && !!condoKey && ['moradores', 'sindico', 'conselho'].includes(chat.kind) &&
