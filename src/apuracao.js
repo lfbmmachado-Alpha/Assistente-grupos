@@ -38,7 +38,11 @@ LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulári
    ja_realizado = o que a Alpha já fez (1 frase; "" se nada);
    proxima_acao = o que EFETIVAMENTE falta fazer (1 frase concreta; "" se nada falta);
    retorno_morador = true se algum morador ainda espera uma resposta ou confirmação;
-   gravidade = "alta" (segurança, água, elevador, risco, dinheiro contestado), "media" ou "baixa";
+   gravidade = "alta" SOMENTE com risco ou prejuízo CONFIRMADO na conversa (prédio aberto, falta de água geral, elevador parado, pessoa presa,
+     vazamento ativo, valor contestado formalmente); "media" para defeito que incomoda mas tem contorno; "baixa" para o resto. O ASSUNTO não
+     define a gravidade: "portão" ou "garagem" não é alta por si só. Na dúvida, "media". REVEJA a gravidade (e a própria necessidade) a cada
+     mensagem nova: se o morador esclarece que era o controle dele, um objeto colocado no lugar errado ou um engano, rebaixe para "baixa" e,
+     se não sobra nada para a gestão fazer, informe sem_atuacao;
    confianca = "alta", "media" ou "baixa" (baixa quando o desfecho depende de algo que não está no grupo: telefone, conversa privada).
    Se o funcionário diz que vai tratar NO PRIVADO/particular, marque info_insuficiente = true e confianca "baixa": não é falha dele.
 5) Demanda bem conduzida, com notícias recentes, NÃO é falha por ainda não estar concluída.
@@ -55,6 +59,13 @@ export async function execContinua(criar = true) {
   return ex || null;
 }
 
+async function referenciasDoGestor(execId) {
+  const r = (await q(`SELECT condo_nome, titulo, man_classe, man_gravidade, man_nota FROM aud_ocorrencias WHERE exec = $1 AND man_em IS NOT NULL ORDER BY man_em DESC LIMIT 12`, [execId])).rows;
+  if (!r.length) return '';
+  return '\n\nCORREÇÕES RECENTES DO GESTOR (referência de critério para casos parecidos; não copie cegamente):\n' +
+    r.map((x) => `- "${x.titulo}" (${x.condo_nome}) → ${[x.man_classe, x.man_gravidade ? `gravidade ${x.man_gravidade}` : ''].filter(Boolean).join(', ')}${x.man_nota ? `. Motivo: ${x.man_nota}` : ''}`).join('\n');
+}
+
 let rodando = false;
 // lê só as mensagens novas de cada condomínio e atualiza as ocorrências
 export async function atualizar() {
@@ -65,6 +76,7 @@ export async function atualizar() {
     const cursor = { ...((ex.resumo || {}).cursor || {}) };
     const fora = await exClientes();
     const tot = { condominios: 0, mensagens: 0, chamadas: 0, falhas: 0 };
+    const refs = await referenciasDoGestor(ex.id);
     for (const c of await condominios()) {
       if (fora.some((k) => c.condo_key === k || c.condo_key.startsWith(k + ' '))) continue; // condomínio que saiu da carteira
       const de = new Date(Math.max(INICIO.getTime(), cursor[c.condo_key] ? new Date(cursor[c.condo_key]).getTime() : 0));
@@ -85,7 +97,7 @@ export async function atualizar() {
           `\n\nCONTEXTO ANTERIOR (já analisado; não gere eventos):\n${antes.length ? antes.map(linha).join('\n') : '(nada)'}` +
           `\n\nMENSAGENS NOVAS:\n${lote.map(linha).join('\n')}`;
         let r = null;
-        try { r = await gerarJSON(INSTR_AUD + CRITERIOS, entrada, { tarefa: 'Apuração de pendências (contínua)', pensar: true }); tot.chamadas++; } catch (e) { console.error('[apuração]', c.nome, e.message); }
+        try { r = await gerarJSON(INSTR_AUD + CRITERIOS + refs, entrada, { tarefa: 'Apuração de pendências (contínua)', pensar: true }); tot.chamadas++; } catch (e) { console.error('[apuração]', c.nome, e.message); }
         if (!r) { tot.falhas++; break; } // não avança o cursor: tenta de novo na próxima rodada
         await gravarLote(ex.id, c, lote, abertas, r);
         tot.mensagens += lote.length;
@@ -143,15 +155,20 @@ export async function dados() {
   for (const e of evs) { if (!porOc.has(e.ocorrencia)) porOc.set(e.ocorrencia, []); porOc.get(e.ocorrencia).push(e); }
   const itens = ocs.map((o) => {
     const l = porOc.get(o.id) || [];
-    const c = classificar(o, l, agora);
+    let c = classificar(o, l, agora);
+    // correção do gestor: vale até um morador voltar a reclamar depois dela (aí a ocorrência reabre para nova leitura)
+    const reabriu = o.man_em && l.some((e) => e.de === 'morador' && ['reforco', 'cobranca'].includes(e.tipo) && new Date(e.quando) > new Date(o.man_em));
+    const manual = o.man_em && !reabriu;
+    if (manual && o.man_classe) c = { classe: o.man_classe, atraso: ACAO.includes(o.man_classe) ? c.atraso : false, negligenciada: ACAO.includes(o.man_classe) ? c.negligenciada : false };
     const ult = l[l.length - 1];
     const desde = o.desde || o.aberta_em;
     return { id: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
-      gravidade: o.gravidade || (o.urgencia === 'urgente' || o.urgencia === 'alta' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
+      gravidade: (manual && o.man_gravidade) || o.gravidade || (o.urgencia === 'urgente' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
       ja_realizado: o.ja_realizado || '', falta: ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
       por_quem: o.acao_de || o.responsavel || 'Sem responsável', retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
       aberta_em: o.aberta_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
-      justificativa: o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || ''), confianca: o.confianca || 'media', validar: o.validar || '',
+      justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || '')),
+      confianca: manual ? 'alta' : (o.confianca || 'media'), validar: manual ? '' : (o.validar || ''), corrigida: !!manual,
       resolvida_em: o.resolvida_em, resolvido_por: o.resolvido_por || '', status: STATUS[o.status] || o.status, origem: o.origem || '',
       ultima: ult ? `${dmh(ult.quando)} ${ult.autor}: ${ult.msg_texto || ult.texto || ''}`.slice(0, 220) : '',
       evidencias: l.slice(-4).map((e) => `${dmh(e.quando)} ${e.autor} [${e.tipo}]`).join(' · ') };
@@ -280,7 +297,35 @@ export async function planilhaApuracao() {
   const ordem = (i) => CLASSES.indexOf(i.classe) * 1000 - (i.negligenciada ? 200 : 0) - (i.atraso ? 100 : 0) - Math.min(i.dias_uteis_parado, 99);
   return { desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
     itens: d.itens.slice().sort((a, b) => ordem(a) - ordem(b)).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
-      prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa',
+      prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
       feito: i.ja_realizado, falta: i.falta, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
       confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa })) };
+}
+
+// ---------- correção pelo gestor (WhatsApp: !apuracao corrigir <número> <o quê> [motivo]) ----------
+const MAPA = [[/^(sem atuacao|sem necessidade|nao e demanda|nao e da gestao|descartar|improcedente)/, 'Sem necessidade de atuação'], [/^(resolvid[ao]|concluid[ao]|resolveu)/, 'Resolvida'],
+  [/^(atendimento necessario|sem atendimento|atender)/, 'Atendimento necessário'], [/^(providencia|pendente da alpha|pendente)/, 'Providência pendente da Alpha'],
+  [/^(retorno|retorno pendente|dar retorno)/, 'Retorno pendente ao morador'], [/^(andamento|em execucao|regular|execucao regular)/, 'Em execução regular'],
+  [/^(terceiros?|aguardando terceiros?)/, 'Aguardando terceiros'], [/^(aprovacao|aguardando aprovacao|assembleia)/, 'Aguardando aprovação'], [/^(insuficiente|informacoes insuficientes|sem informacao)/, 'Informações insuficientes']];
+export async function corrigir(id, texto) {
+  const ex = await execContinua(false);
+  if (!ex) return { erro: 'A apuração ainda não começou.' };
+  const o = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND id = $2`, [ex.id, Number(id)])).rows[0];
+  if (!o) return { erro: `Não achei a ocorrência ${id} na apuração (use o número da coluna # da aba Apuração).` };
+  let t = normalize(texto || '').trim();
+  if (/^(desfazer|voltar|cancelar correcao)/.test(t)) {
+    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL WHERE id = $1`, [o.id]);
+    return { o, desfeito: true };
+  }
+  let classe = null, grav = null;
+  const g = t.match(/gravidade\s+(alta|media|baixa)/);
+  if (g) { grav = g[1]; t = t.replace(g[0], '').trim(); }
+  for (const [re, nome] of MAPA) { const m = t.match(re); if (m) { classe = nome; t = t.slice(m[0].length).trim(); break; } }
+  if (!classe && !grav) return { erro: 'Não entendi a correção. Exemplos: "gravidade baixa", "sem atuação era o controle dela", "resolvida técnico já veio".' };
+  // o motivo é o que sobra do texto original (com acentos), depois das palavras de comando
+  const orig = String(texto || '').trim().split(/\s+/);
+  const nota = orig.slice(Math.max(0, orig.length - t.split(/\s+/).filter(Boolean).length)).join(' ').replace(/^[\s:,.;-]+/, '').slice(0, 250) || null;
+  await q(`UPDATE aud_ocorrencias SET man_classe = COALESCE($2, man_classe), man_gravidade = COALESCE($3, man_gravidade), man_nota = COALESCE($4, man_nota), man_em = now() WHERE id = $1`,
+    [o.id, classe, grav, t ? nota : null]);
+  return { o, classe, grav, nota: t ? nota : null };
 }

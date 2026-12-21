@@ -38,7 +38,8 @@ export async function initAuditoria() {
     await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
   for (const c of ['natureza TEXT', 'evidencia TEXT', 'msg_texto TEXT']) await q(`ALTER TABLE aud_eventos ADD COLUMN IF NOT EXISTS ${c}`);
   // apuração contínua (21/12/2026): leitura pelo contexto
-  for (const c of ['ja_realizado TEXT', 'retorno_morador BOOLEAN', 'res_contexto TEXT', 'res_contexto_em TIMESTAMPTZ', 'confianca TEXT', 'gravidade TEXT'])
+  for (const c of ['ja_realizado TEXT', 'retorno_morador BOOLEAN', 'res_contexto TEXT', 'res_contexto_em TIMESTAMPTZ', 'confianca TEXT', 'gravidade TEXT',
+    'man_classe TEXT', 'man_gravidade TEXT', 'man_nota TEXT', 'man_em TIMESTAMPTZ']) // man_* = correção feita pelo gestor (vale sobre a leitura da IA)
     await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
 }
 
