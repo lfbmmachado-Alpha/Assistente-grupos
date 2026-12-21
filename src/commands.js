@@ -368,7 +368,7 @@ export async function handleCommand(msg, suggestionGroup) {
       const P = await import('./apuracao.js');
       const sub = normalize(args[0] || '');
       try {
-        if (sub === 'ligar') { await setSetting('apuracao_ligada', 'sim'); await P.execContinua(); await reply(`✅ Apuração ligada. Atualiza às ${await getSetting('apuracao_horas', '12:00,17:30')} e manda o resumo às 18:00 aqui.\nRelação: ${await P.link()}`); return true; }
+        if (sub === 'ligar') { await setSetting('apuracao_ligada', 'sim'); await P.execContinua(); await reply(`✅ Apuração ligada. Atualiza às ${await getSetting('apuracao_horas', '12:00,17:30,20:30')} e manda o resumo às 18:00 aqui.\nRelação: ${await P.link()}`); return true; }
         if (sub === 'desligar') { await setSetting('apuracao_ligada', 'nao'); await reply('⏸️ Apuração pausada. O que já foi apurado continua guardado.'); return true; }
         if (sub === 'atualizar' || sub === 'agora') {
           await reply('🔎 Lendo as mensagens novas… aviso aqui em alguns minutos.');

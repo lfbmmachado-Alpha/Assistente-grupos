@@ -77,11 +77,20 @@ export async function atualizar() {
     const fora = await exClientes();
     const tot = { condominios: 0, mensagens: 0, chamadas: 0, falhas: 0 };
     const refs = await referenciasDoGestor(ex.id);
+    const espera = Math.max(0, Number(await getSetting('apuracao_espera_min', '20')) || 0) * 60000;
     for (const c of await condominios()) {
       if (fora.some((k) => c.condo_key === k || c.condo_key.startsWith(k + ' '))) continue; // condomínio que saiu da carteira
       const de = new Date(Math.max(INICIO.getTime(), cursor[c.condo_key] ? new Date(cursor[c.condo_key]).getTime() : 0));
-      const msgs = (await q(`SELECT id, ts, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
+      let msgs = (await q(`SELECT id, ts, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
         [c.chats, de])).rows.filter((m) => !(daAlpha(m) && AUTOMATICA.test(m.text)));
+      // Conversa ainda acontecendo: não classifica pela metade. Se a última mensagem do grupo tem menos de N minutos (padrão 20),
+      // a rajada em curso fica para a próxima leitura, quando o desfecho ("era o meu controle", "já resolveu") já estará na conversa.
+      if (msgs.length && Date.now() - new Date(msgs[msgs.length - 1].ts).getTime() < espera) {
+        let corte = 0;
+        for (let i = msgs.length - 1; i > 0; i--) if (new Date(msgs[i].ts) - new Date(msgs[i - 1].ts) >= espera) { corte = i; break; }
+        tot.em_espera = (tot.em_espera || 0) + (msgs.length - corte);
+        msgs.length = corte;
+      }
       if (!msgs.length) continue;
       tot.condominios++;
       for (let i = 0; i < msgs.length; i += LOTE) {
@@ -101,7 +110,7 @@ export async function atualizar() {
         if (!r) { tot.falhas++; break; } // não avança o cursor: tenta de novo na próxima rodada
         await gravarLote(ex.id, c, lote, abertas, r);
         tot.mensagens += lote.length;
-        cursor[c.condo_key] = new Date(lote[lote.length - 1].ts).toISOString();
+        cursor[c.condo_key] = new Date(new Date(lote[lote.length - 1].ts).getTime() + 1).toISOString(); // +1 ms: o banco guarda microssegundos
         await q(`UPDATE aud_execucoes SET resumo = jsonb_set(COALESCE(resumo, '{}'::jsonb), '{cursor}', $2::jsonb), terminada = now() WHERE id = $1`, [ex.id, JSON.stringify(cursor)]);
         await new Promise((ok) => setTimeout(ok, 400));
       }
@@ -274,7 +283,7 @@ export async function rodarApuracao() {
   if ([0].includes(x.getUTCDay()) && (await getSetting('apuracao_domingo', 'nao')) !== 'sim') return;
   const min = x.getUTCHours() * 60 + x.getUTCMinutes();
   const dia = x.toISOString().slice(0, 10);
-  const horas = String(await getSetting('apuracao_horas', '12:00,17:30')).split(',').map((s) => s.trim()).filter(Boolean);
+  const horas = String(await getSetting('apuracao_horas', '12:00,17:30,20:30')).split(',').map((s) => s.trim()).filter(Boolean);
   for (const hh of horas) {
     const [a, b] = hh.split(':').map(Number);
     const alvo = a * 60 + (b || 0);
