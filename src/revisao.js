@@ -306,3 +306,17 @@ export async function iniciarApuracao1221() {
   const r = await P.atualizar();
   if (r && !r.ocupado) await sendToSuggestionGroup(await P.textoResumo());
 }
+
+// 21/12/2026: a publicação seguinte reiniciou o serviço no meio da primeira leitura da apuração; esta termina a leitura e manda o resumo. Roda uma vez.
+export async function iniciarApuracao1221b() {
+  const chave = 'apuracao_inicio_20261221b';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-22T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const P = await import('./apuracao.js');
+  await setSetting('apuracao_ligada', 'sim');
+  await P.execContinua();
+  const r = await P.atualizar();
+  if (r && !r.ocupado) await sendToSuggestionGroup(`${await P.textoResumo()}\n\nNa planilha Controle Sindico a relação fica na aba *Apuração* (atualiza junto com as demais abas).`);
+}
+

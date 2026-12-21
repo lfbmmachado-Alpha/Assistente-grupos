@@ -144,6 +144,7 @@ setTimeout(() => limpeza1212().catch((e) => console.error('[limpeza1212]', e.mes
 setTimeout(() => quadro1218().catch((e) => console.error('[quadro1218]', e.message)), 110 * 1000);
 setTimeout(() => quadro1218b().catch((e) => console.error('[quadro1218b]', e.message)), 130 * 1000);
 setTimeout(() => import('./revisao.js').then((R) => R.iniciarApuracao1221()).catch((e) => console.error('[apuração] início', e.message)), 90 * 1000);
+setTimeout(() => import('./revisao.js').then((R) => R.iniciarApuracao1221b()).catch((e) => console.error('[apuração] início b', e.message)), 150 * 1000);
 setTimeout(() => portador1220().catch((e) => console.error('[portador1220]', e.message)), 150 * 1000);
 setTimeout(() => reenviarCobranca1218().catch((e) => console.error('[reenvio1218]', e.message)), 170 * 1000);
 setTimeout(() => trocarResponsaveis1209().catch((e) => console.error('[quadro]', e.message)), 100 * 1000);
