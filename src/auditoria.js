@@ -63,10 +63,18 @@ export function prazoValido(s, ref) {
   const r = new Date(ref).getTime();
   const ano = br(ref).getUTCFullYear();
   // ano devolvido errado (2020, 2025…): tenta o mesmo dia no ano da mensagem e no seguinte antes de desistir
-  for (const a of [+m[1], ano, ano + 1]) {
-    const d = new Date(Date.UTC(a, +m[2] - 1, +m[3], m[4] ? +m[4] : 18, m[5] ? +m[5] : 0) + OFFSET);
+  // sem hora (ou 00:00, que é "só a data"): vale o fim do expediente, 18h
+  const semHora = !m[4] || (+m[4] === 0 && +m[5] === 0);
+  const montar = (a, h, mi) => new Date(Date.UTC(a, +m[2] - 1, +m[3], h, mi) + OFFSET);
+  const anos = +m[1] === ano ? [ano] : [+m[1], ano, ano + 1]; // só troca o ano quando a IA devolveu um ano diferente do da mensagem
+  for (const a of anos) {
+    let d = semHora ? montar(a, 18, 0) : montar(a, +m[4], +m[5]);
+    // "ainda hoje" dito depois das 18h: até o fim do mesmo dia
+    if (semHora && d.getTime() < r && montar(a, 23, 59).getTime() >= r) d = montar(a, 23, 59);
     if (d.getTime() >= r - 3600000 && d.getTime() <= r + 365 * DIA) return d;
   }
+  // virada de ano legítima: data de janeiro dita em dezembro
+  if (+m[1] === ano) { const d = semHora ? montar(ano + 1, 18, 0) : montar(ano + 1, +m[4], +m[5]); if (d.getTime() >= r && d.getTime() <= r + 60 * DIA) return d; }
   return null;
 }
 // prazo INTERNO da empresa para compromisso sem data dita: 18h do dia útil seguinte (parâmetro provisório, a definir pelo gestor)
@@ -174,6 +182,8 @@ Responda SOMENTE JSON:
  "estado":[{"oc":"n1 ou id","proxima_acao":"","info_insuficiente":false}]}`;
 
 const LOTE = 120;
+// mensagem da equipe que se dirige a uma pessoa: "Sra. Marise, bom dia", "Boa tarde, Rosalene!", "Senhor Felipe,", "Oi Alexandre"
+export const RESPONDE_PESSOA = /^\W*(?:(?:bom dia|boa tarde|boa noite|ol[aá]|oi)[\s,!.]*)?(?:sr\.?a?\.?|sra\.?|senhora?|seu|dona|d\.)\s+[A-ZÀ-Ú@]|^\W*(?:bom dia|boa tarde|boa noite|ol[aá]|oi)[\s,!.]+(?!pessoal|prezad|morador|a todos|todos|senhores|gente|vizinh)[A-ZÀ-Ú][a-zà-ú]{2,}\s*[,!]/i;
 const ORIGENS = ['reclamacao_morador', 'preventiva', 'vistoria', 'manutencao_programada', 'obrigacao_administrativa'];
 async function condominios() {
   const { itens } = await universo();
@@ -189,7 +199,7 @@ async function condominios() {
 const rotulo = (m) => (!daAlpha(m) ? `MORADOR (${autorReal(m)})` : daIA(m) ? 'ASSISTENTE VIRTUAL (Ana)' : `EQUIPE ALPHA (${autorReal(m)})`);
 
 async function processarCondo(exec, c, desde) {
-  const msgs = (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
+  const msgs = (await q(`SELECT id, ts, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
     [c.chats, desde])).rows.filter((m) => !(daAlpha(m) && AUTOMATICA.test(m.text)));
   let chamadas = 0, falhas = 0;
   for (let i = 0; i < msgs.length; i += LOTE) {
@@ -228,7 +238,11 @@ async function gravarLote(exec, c, lote, abertas, r) {
     if (!ocId && novas.has(String(e.oc))) {
       const n = novas.get(String(e.oc));
       // ocorrência nasce da primeira mensagem ligada a ela (autor e horário reais); a origem é conferida pelo autor dessa mensagem
-      const pelaEquipe = equipe && !ia;
+      // conferência da origem: se a mensagem da equipe responde a alguém (cita uma mensagem ou se dirige a uma pessoa), houve pedido antes:
+      // não é iniciativa da equipe, mesmo que o pedido original não esteja neste trecho
+      const respondeAlguem = equipe && (!!m.quoted_id || RESPONDE_PESSOA.test(String(m.text || '').trim()));
+      const pelaEquipe = equipe && !ia && !respondeAlguem;
+      if (respondeAlguem && !ia) n.justificativa = `${n.justificativa || ''} [origem conferida: a equipe responde a um pedido anterior não localizado no trecho]`.trim();
       const origem = !pelaEquipe ? 'reclamacao_morador' : (ORIGENS.includes(n.origem) && n.origem !== 'reclamacao_morador' ? n.origem : 'preventiva');
       const nec = ['sim', 'duvida', 'nao'].includes(n.necessidade) ? n.necessidade : 'duvida';
       const ins = await q(`INSERT INTO aud_ocorrencias (exec, condo_key, condo_nome, titulo, categoria, urgencia, tipo, aberta_em, aberta_por, responsavel, origem, necessidade, justificativa, aberta_pela_equipe, status)
@@ -438,7 +452,8 @@ export async function relatorio() {
   const efetivas = validas.filter((o) => o.necessidade !== 'duvida' && !FECHADOS.includes(o.status) && o.status !== 'informacao_insuficiente').map((o) => ({
     id_ocorrencia: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, urgencia: o.urgencia, status: STATUS[o.status] || o.status, origem: ORIGEM_NOME[o.origem] || '',
     providencia_que_falta: o.proxima_acao || (o.status === 'sem_atendimento' ? 'dar a primeira resposta' : 'dar retorno ou concluir'), por_quem: o.acao_de || o.responsavel || 'Sem responsável',
-    desde: iso(o.desde || o.aberta_em), dias_parado: Math.floor((fim - new Date(o.desde || o.aberta_em)) / DIA), aberta_em: iso(o.aberta_em), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
+    desde: iso(o.desde || o.aberta_em), dias_parado: Math.floor((fim - new Date(o.desde || o.aberta_em)) / DIA),
+    conferir: Math.floor((fim - new Date(o.desde || o.aberta_em)) / DIA) >= 10 && ['em_execucao', 'agendado', 'aguardando_terceiros'].includes(o.status) ? 'parada há 10 dias ou mais: pode ter sido resolvida sem aviso no grupo' : '', aberta_em: iso(o.aberta_em), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
   })).sort((a, b) => b.dias_parado - a.dias_parado);
 
   // compromissos (só de funcionários; os da Ana vão para a aba dela)
