@@ -304,8 +304,10 @@ export async function planilhaApuracao() {
   const d = await dados();
   if (!d) return null;
   const ordem = (i) => CLASSES.indexOf(i.classe) * 1000 - (i.negligenciada ? 200 : 0) - (i.atraso ? 100 : 0) - Math.min(i.dias_uteis_parado, 99);
+  // organizada por carteira (vistoriador) e, dentro de cada uma, o que precisa de ação primeiro
+  const cart = (i) => (i.carteira === 'Sem responsável' ? 'zzz' : normalize(i.carteira));
   return { desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
-    itens: d.itens.slice().sort((a, b) => ordem(a) - ordem(b)).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
+    itens: d.itens.slice().sort((a, b) => cart(a).localeCompare(cart(b)) || (ordem(a) - ordem(b))).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
       prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
       feito: i.ja_realizado, falta: i.falta, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
       confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa })) };

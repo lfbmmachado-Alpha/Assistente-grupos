@@ -15,7 +15,7 @@
  */
 
 const URL_IDAS = 'COLE_AQUI_O_LINK_DO_!planilha';
-const VERSAO = 'versão 21/12'; // aparece no aviso ao atualizar: confirma que o código novo está valendo
+const VERSAO = 'versão 21/12 v2'; // aparece no aviso ao atualizar: confirma que o código novo está valendo
 
 // Só se o script for criado FORA da planilha (em script.google.com → Novo projeto):
 // cole aqui o ID da planilha (o trecho entre /d/ e /edit no endereço dela). Dentro da planilha, deixe vazio.
@@ -1245,7 +1245,22 @@ function escreverApuracao(ss, A) {
   r.setFrozenRows(0);
   const linhas = (A.itens || []).map((x) => [x.id, x.condominio, x.carteira, x.problema, x.classe, x.prazo, x.gravidade, x.feito, x.falta, x.quem, x.desde, x.dias, x.aguarda, x.confianca, x.justificativa]);
   if (linhas.length) {
-    r.getRange(h + 1, 1, linhas.length, nc).setNumberFormat('@').setValues(linhas.map((l) => l.map((v) => String(v == null ? '' : v)))).setBackground(BRANCO).setVerticalAlignment('top');
+    // uma cor por carteira (vistoriador): a linha inteira fica no tom da pessoa, e uma faixa separa cada grupo
+    const PALETA = ['#e8f0fe', '#e6f4ea', '#fff3e0', '#f3e8fd', '#e0f7fa', '#fce4ec', '#fffde7', '#efebe9', '#f1f8e9', '#ede7f6'];
+    const carts = linhas.map((l) => l[2]).filter((c, i, a) => a.indexOf(c) === i);
+    const corDe = {}; carts.forEach((c, i) => { corDe[c] = PALETA[i % PALETA.length]; });
+    r.getRange(h + 1, 1, linhas.length, nc).setNumberFormat('@').setValues(linhas.map((l) => l.map((v) => String(v == null ? '' : v))))
+      .setBackgrounds(linhas.map((l) => COLS.map(() => corDe[l[2]]))).setVerticalAlignment('top')
+      .setBorder(null, null, null, null, null, true, BRANCO, SpreadsheetApp.BorderStyle.SOLID);
+    linhas.forEach((l, i) => { if (i > 0 && l[2] !== linhas[i - 1][2]) r.getRange(h + 1 + i, 1, 1, nc).setBorder(true, null, null, null, null, null, AZUL, SpreadsheetApp.BorderStyle.SOLID_MEDIUM); });
+    r.getRange(h + 1, 3, linhas.length, 1).setFontWeight('bold');
+    // legenda por carteira, ao lado do resumo
+    const ACAO = ['Atendimento necessário', 'Providência pendente da Alpha', 'Retorno pendente ao morador'];
+    const leg = carts.slice(0, res.length).map((c) => [c, linhas.filter((l) => l[2] === c && ACAO.indexOf(l[4]) >= 0).length, linhas.filter((l) => l[2] === c).length]);
+    r.getRange(4, 8, 1, 3).setValues([['Carteira', 'Precisa de ação', 'Total']]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL).setHorizontalAlignment('center');
+    r.getRange(5, 8, leg.length, 3).setValues(leg).setBorder(true, true, true, true, true, true, LINHA, SpreadsheetApp.BorderStyle.SOLID).setFontWeight('bold');
+    leg.forEach((x, i) => r.getRange(5 + i, 8, 1, 3).setBackground(corDe[x[0]]));
+    r.getRange(5, 9, leg.length, 2).setHorizontalAlignment('center');
     r.getRange(h + 1, 1, linhas.length, 1).setHorizontalAlignment('center').setFontColor(SUAVE);
     r.getRange(h + 1, 2, linhas.length, 1).setFontWeight('bold');
     [4, 8, 9, 15].forEach((c) => r.getRange(h + 1, c, linhas.length, 1).setWrap(true));
