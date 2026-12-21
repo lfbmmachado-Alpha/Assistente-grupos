@@ -65,6 +65,14 @@ app.get('/api/idas/:token', async (req, res) => {
 });
 
 // Aceita /webhook/<token> e /webhook/<token>/<evento> (caso "Webhook by events" esteja ligado)
+// Apuração de pendências: página com link privado (token próprio). Só leitura.
+app.get('/apuracao/:token', async (req, res) => {
+  try {
+    const P = await import('./apuracao.js');
+    if (!(await P.tokenValido(req.params.token))) return res.sendStatus(404);
+    res.set('Cache-Control', 'no-store').set('X-Robots-Tag', 'noindex, nofollow').type('html').send(await P.pagina());
+  } catch (e) { res.status(500).send('Erro ao montar a relação.'); console.error('[apuração] página', e.message); }
+});
 app.post(['/webhook/:token', '/webhook/:token/:event'], (req, res) => {
   if (req.params.token !== config.webhookToken) return res.sendStatus(401);
   res.sendStatus(200); // responde na hora para a Evolution não reenviar
@@ -121,6 +129,8 @@ setInterval(() => rodarPendencias().catch((e) => console.error('[pendências]', 
 // análise de atendimento: toda segunda 08:30 no grupo de sugestões
 // vistorias do dia: 08:00 e 18:00 (seg–sex) nos grupos de cada colaborador + resumo geral
 setInterval(() => rodarDiario().catch((e) => console.error('[diário]', e.message)), 60 * 1000);
+// apuração contínua de pendências (ambiente separado): horários fixos + resumo das 18h no grupo de sugestões
+setInterval(() => import('./apuracao.js').then((P) => P.rodarApuracao()).catch((e) => console.error('[apuração]', e.message)), 60 * 1000);
 setInterval(() => rodarAnaliseSemanal().catch((e) => console.error('[atendimento]', e.message)), 60 * 1000);
 
 // revisão pontual das vistorias desta semana (uma vez, 3 min depois de subir)
@@ -132,6 +142,7 @@ setTimeout(() => limpeza1214().catch((e) => console.error('[limpeza1214]', e.mes
 setTimeout(() => limpeza1212().catch((e) => console.error('[limpeza1212]', e.message)), 220 * 1000);
 setTimeout(() => quadro1218().catch((e) => console.error('[quadro1218]', e.message)), 110 * 1000);
 setTimeout(() => quadro1218b().catch((e) => console.error('[quadro1218b]', e.message)), 130 * 1000);
+setTimeout(() => import('./revisao.js').then((R) => R.iniciarApuracao1221()).catch((e) => console.error('[apuração] início', e.message)), 90 * 1000);
 setTimeout(() => portador1220().catch((e) => console.error('[portador1220]', e.message)), 150 * 1000);
 setTimeout(() => reenviarCobranca1218().catch((e) => console.error('[reenvio1218]', e.message)), 170 * 1000);
 setTimeout(() => trocarResponsaveis1209().catch((e) => console.error('[quadro]', e.message)), 100 * 1000);

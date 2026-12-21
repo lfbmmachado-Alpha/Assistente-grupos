@@ -291,3 +291,18 @@ export async function portador1220() {
     ? `📱 *Telefone da Alpha:* agora vale quem assina a mensagem. Corrigi ${l.length} ida(s) dos últimos 14 dias:\n${l.slice(0, 40).map((x) => `• ${x}`).join('\n')}${l.length > 40 ? `\n… e mais ${l.length - 40}` : ''}`
     : '📱 *Telefone da Alpha:* agora vale quem assina a mensagem. Não encontrei idas antigas para corrigir.');
 }
+
+
+// 21/12/2026: liga a apuração contínua de pendências (aprovada pelo Luiz), faz a primeira leitura do dia e manda o link. Roda uma vez.
+export async function iniciarApuracao1221() {
+  const chave = 'apuracao_inicio_20261221';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-28T03:00:00Z')) return;
+  await setSetting(chave, new Date().toISOString());
+  const P = await import('./apuracao.js');
+  await setSetting('apuracao_ligada', 'sim');
+  await P.execContinua();
+  await sendToSuggestionGroup(`📋 *Apuração de pendências iniciada* (conta a partir de 21/12).\nEstou lendo as mensagens de hoje; em alguns minutos mando o primeiro resumo.\n\nRelação para acompanhar (link privado, não repasse):\n${await P.link()}\n\nComandos: *!apuracao* (resumo) · *!apuracao atualizar* · *!apuracao planilha* · *!apuracao link*`);
+  const r = await P.atualizar();
+  if (r && !r.ocupado) await sendToSuggestionGroup(await P.textoResumo());
+}

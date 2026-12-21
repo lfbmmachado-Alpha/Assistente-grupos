@@ -359,6 +359,40 @@ export async function handleCommand(msg, suggestionGroup) {
       return true;
     }
 
+    case 'apuracao':
+    case 'apuração':
+    case 'pendencias2': {
+      // !apuracao — apuração contínua de pendências desde 21/12/2026 (ambiente separado; só gestores)
+      { const adm = await getList('admins'); const ids = [msg.authorJid, msg.authorAlt].map((j) => String(j || '').split('@')[0].split(':')[0].replace(/\D/g, '')).filter(Boolean);
+        if (!msg.fromMe && !ids.some((i) => adm.includes(i))) { await reply('🔒 A apuração de pendências é restrita aos gestores autorizados.'); return true; } }
+      const P = await import('./apuracao.js');
+      const sub = normalize(args[0] || '');
+      try {
+        if (sub === 'ligar') { await setSetting('apuracao_ligada', 'sim'); await P.execContinua(); await reply(`✅ Apuração ligada. Atualiza às ${await getSetting('apuracao_horas', '12:00,17:30')} e manda o resumo às 18:00 aqui.\nRelação: ${await P.link()}`); return true; }
+        if (sub === 'desligar') { await setSetting('apuracao_ligada', 'nao'); await reply('⏸️ Apuração pausada. O que já foi apurado continua guardado.'); return true; }
+        if (sub === 'atualizar' || sub === 'agora') {
+          await reply('🔎 Lendo as mensagens novas… aviso aqui em alguns minutos.');
+          P.atualizar().then(async (r) => { if (r.ocupado) { await reply('⏳ Já há uma atualização em andamento.'); return; } await reply(await P.textoResumo()); })
+            .catch((e) => reply(`⚠️ A apuração parou: ${e.message}`));
+          return true;
+        }
+        if (sub === 'horas' || sub === 'horarios') {
+          const hs = args.slice(1).join(' ').split(/[,; ]+/).filter((x) => /^\d{1,2}(:\d{2})?$/.test(x)).map((x) => (x.includes(':') ? x : `${x}:00`));
+          if (!hs.length) { await reply('Use: !apuracao horas 12:00,17:30'); return true; }
+          await setSetting('apuracao_horas', hs.join(',')); await reply(`🕒 A apuração passa a atualizar às ${hs.join(', ')}.`); return true;
+        }
+        if (sub === 'planilha' || sub === 'excel') {
+          const pl = await P.planilha();
+          if (!pl) { await reply('A apuração ainda não começou. Envie *!apuracao ligar*.'); return true; }
+          const { sendDocument } = await import('./evolution.js');
+          await sendDocument(msg.chatJid, pl.base64, pl.fileName, '📋 Apuração de pendências · uso restrito aos gestores');
+          return true;
+        }
+        if (sub === 'link') { await reply(`Relação de pendências (link privado, não repasse): ${await P.link()}`); return true; }
+        await reply(await P.textoResumo());
+      } catch (err) { await reply(`⚠️ Apuração: ${err.message}`); }
+      return true;
+    }
     case 'auditoria': {
       // !auditoria — reprocessamento por OCORRÊNCIA em tabelas separadas (aud_). Só gestores; não altera fichas, prompts nem a Ana.
       { const adm = await getList('admins'); const ids = [msg.authorJid, msg.authorAlt].map((j) => String(j || '').split('@')[0].split(':')[0].replace(/\D/g, '')).filter(Boolean);

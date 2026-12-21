@@ -37,6 +37,9 @@ export async function initAuditoria() {
   for (const c of ['origem TEXT', 'necessidade TEXT', 'justificativa TEXT', 'aberta_pela_equipe BOOLEAN DEFAULT FALSE', 'validar TEXT', 'ia_respondeu_em TIMESTAMPTZ', 'reforcos INT DEFAULT 0', 'reaberta BOOLEAN DEFAULT FALSE'])
     await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
   for (const c of ['natureza TEXT', 'evidencia TEXT', 'msg_texto TEXT']) await q(`ALTER TABLE aud_eventos ADD COLUMN IF NOT EXISTS ${c}`);
+  // apuração contínua (21/12/2026): leitura pelo contexto
+  for (const c of ['ja_realizado TEXT', 'retorno_morador BOOLEAN', 'res_contexto TEXT', 'res_contexto_em TIMESTAMPTZ', 'confianca TEXT', 'gravidade TEXT'])
+    await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
 }
 
 // ---------- regras fixas (não dependem da IA) ----------
@@ -78,7 +81,7 @@ export function prazoValido(s, ref) {
   return null;
 }
 // prazo INTERNO da empresa para compromisso sem data dita: 18h do dia útil seguinte (parâmetro provisório, a definir pelo gestor)
-function proximoDiaUtil18(d) {
+export function proximoDiaUtil18(d) {
   const x = br(d);
   do { x.setUTCDate(x.getUTCDate() + 1); } while ([0, 6].includes(x.getUTCDay()));
   x.setUTCHours(18, 0, 0, 0);
@@ -98,7 +101,7 @@ export function tipoEfetivo(tipo, texto) {
 export const STATUS = { sem_atendimento: 'Sem atendimento', atendimento_iniciado: 'Atendimento iniciado', em_analise: 'Em análise', encaminhado: 'Encaminhado', agendado: 'Agendado',
   em_execucao: 'Em execução', aguardando_terceiros: 'Aguardando terceiros', aguardando_aprovacao: 'Aguardando aprovação', resolvido: 'Resolvido',
   informacao_insuficiente: 'Informação insuficiente', cancelado_improcedente: 'Cancelado ou improcedente' };
-const FECHADOS = ['resolvido', 'cancelado_improcedente', 'resolvida', 'descartada'];
+export const FECHADOS = ['resolvido', 'cancelado_improcedente', 'resolvida', 'descartada'];
 const POR_EVENTO = { encaminhamento: 'encaminhado', encaminhamento_terceiro: 'aguardando_terceiros', aguarda_aprovacao: 'aguardando_aprovacao', agendamento: 'agendado', execucao: 'em_execucao',
   resolucao: 'resolvido', confirmacao_morador: 'resolvido', descarte: 'cancelado_improcedente' };
 // estado da ocorrência = consequência dos eventos em ordem (a IA não escolhe o status).
@@ -115,7 +118,7 @@ export function estadoPorEventos(evs) {
 }
 
 // ---------- IA (instrução própria desta auditoria; as instruções da Ana não são usadas nem alteradas) ----------
-const INSTR_AUD = `Você audita a gestão condominial da Alpha Administradora (administradora de condomínios) no grupo de WhatsApp de UM condomínio.
+export const INSTR_AUD = `Você audita a gestão condominial da Alpha Administradora (administradora de condomínios) no grupo de WhatsApp de UM condomínio.
 Recebe as OCORRÊNCIAS já abertas deste condomínio e um trecho de MENSAGENS em ordem, cada uma com [id], data completa, quem escreveu
 (MORADOR, EQUIPE ALPHA com o nome, ou ASSISTENTE VIRTUAL) e o texto.
 
@@ -185,7 +188,7 @@ const LOTE = 120;
 // mensagem da equipe que se dirige a uma pessoa: "Sra. Marise, bom dia", "Boa tarde, Rosalene!", "Senhor Felipe,", "Oi Alexandre"
 export const RESPONDE_PESSOA = /^\W*(?:(?:bom dia|boa tarde|boa noite|ol[aá]|oi)[\s,!.]*)?(?:sr\.?a?\.?|sra\.?|senhora?|seu|dona|d\.)\s+[A-ZÀ-Ú@]|^\W*(?:bom dia|boa tarde|boa noite|ol[aá]|oi)[\s,!.]+(?!pessoal|prezad|morador|a todos|todos|senhores|gente|vizinh)[A-ZÀ-Ú][a-zà-ú]{2,}\s*[,!]/i;
 const ORIGENS = ['reclamacao_morador', 'preventiva', 'vistoria', 'manutencao_programada', 'obrigacao_administrativa'];
-async function condominios() {
+export async function condominios() {
   const { itens } = await universo();
   const chats = (await q(`SELECT jid, condo_key, condo_name FROM chats WHERE condo_key IS NOT NULL AND kind IN ('moradores','sindico','conselho')`)).rows;
   const m = new Map();
@@ -196,7 +199,7 @@ async function condominios() {
   for (const i of itens || []) if (i.condo_key && m.has(i.condo_key)) { m.get(i.condo_key).responsavel = i.vistoriador || null; m.get(i.condo_key).nome = i.nome || m.get(i.condo_key).nome; }
   return [...m.values()];
 }
-const rotulo = (m) => (!daAlpha(m) ? `MORADOR (${autorReal(m)})` : daIA(m) ? 'ASSISTENTE VIRTUAL (Ana)' : `EQUIPE ALPHA (${autorReal(m)})`);
+export const rotulo = (m) => (!daAlpha(m) ? `MORADOR (${autorReal(m)})` : daIA(m) ? 'ASSISTENTE VIRTUAL (Ana)' : `EQUIPE ALPHA (${autorReal(m)})`);
 
 async function processarCondo(exec, c, desde) {
   const msgs = (await q(`SELECT id, ts, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
@@ -219,7 +222,7 @@ async function processarCondo(exec, c, desde) {
   return { mensagens: msgs.length, chamadas, falhas };
 }
 
-async function gravarLote(exec, c, lote, abertas, r) {
+export async function gravarLote(exec, c, lote, abertas, r) {
   const porId = new Map(lote.map((m) => [String(m.id), m]));
   const existentes = new Map(abertas.map((o) => [String(o.id), o.id]));
   const novas = new Map((r.ocorrencias || []).filter((o) => o && o.ref && o.titulo).map((o) => [String(o.ref), o]));
@@ -263,15 +266,28 @@ async function gravarLote(exec, c, lote, abertas, r) {
     tocadas.add(ocId);
   }
   const estados = new Map((r.estado || []).filter((x) => x).map((x) => [existentes.get(String(x.oc)) || criadas.get(String(x.oc)), x]));
-  for (const id of tocadas) await recalcular(exec, id, estados.get(id));
+  for (const id of tocadas) await recalcular(exec, id, estados.get(id), lote[lote.length - 1].ts);
+  for (const [id, est] of estados) if (id && !tocadas.has(id)) await recalcular(exec, id, est, lote[lote.length - 1].ts);
 }
 
 // recalcula a ocorrência a partir dos eventos gravados (status, 1ª resposta, resolução, compromissos, quem deve agir)
-async function recalcular(exec, id, est) {
+async function recalcular(exec, id, est, agoraLote) {
   const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1 AND ocorrencia = $2 ORDER BY quando, id`, [exec, id])).rows;
   if (!evs.length) return;
   const o = (await q(`SELECT * FROM aud_ocorrencias WHERE id = $1`, [id])).rows[0];
   let { status, reaberta } = estadoPorEventos(evs);
+  // leitura pelo contexto (apuração contínua): a IA pode dizer que o assunto se resolveu sem mensagem formal, ou que não é da gestão
+  const txt = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
+  if (txt(est?.sem_atuacao) && o.necessidade !== 'nao') {
+    await q(`UPDATE aud_ocorrencias SET necessidade = 'nao', tipo = 'descartada', justificativa = $2 WHERE id = $1`, [id, txt(est.sem_atuacao)]);
+    o.necessidade = 'nao';
+  }
+  let resCtx = o.res_contexto, resCtxEm = o.res_contexto_em;
+  if (txt(est?.resolvida_pelo_contexto)) { resCtx = txt(est.resolvida_pelo_contexto); resCtxEm = agoraLote || evs[evs.length - 1].quando; }
+  // nova reclamação depois da resolução pelo contexto desfaz essa leitura
+  if (resCtx && evs.some((e) => e.de === 'morador' && ['reforco', 'cobranca'].includes(e.tipo) && new Date(e.quando) > new Date(resCtxEm))) { resCtx = null; resCtxEm = null; }
+  const porContexto = !!resCtx && status !== 'resolvido' && status !== 'cancelado_improcedente';
+  if (porContexto) status = 'resolvido';
   const info = typeof est?.info_insuficiente === 'boolean' ? est.info_insuficiente : o.info_insuficiente;
   if (info && !FECHADOS.includes(status)) status = 'informacao_insuficiente';
   // 1ª resposta de FUNCIONÁRIO (a da Ana é contada à parte); a mensagem em que a equipe abriu a tarefa não é "resposta"
@@ -293,14 +309,19 @@ async function recalcular(exec, id, est) {
   // pontos que pedem validação humana
   const val = [];
   if (o.necessidade === 'duvida') val.push('dúvida se exige atuação da gestão');
-  if (status === 'resolvido' && !res?.evidencia) val.push('resolução sem trecho de evidência na mensagem');
+  if (porContexto) val.push('resolvida pelo contexto, sem mensagem formal: ' + resCtx);
+  else if (status === 'resolvido' && !res?.evidencia) val.push('resolução sem trecho de evidência na mensagem');
+  if (est?.confianca === 'baixa') val.push('baixa confiança da leitura');
   if (status === 'informacao_insuficiente') val.push('informações insuficientes');
   await q(`UPDATE aud_ocorrencias SET status = $2, primeira_resposta_em = $3, respondido_por = $4, resolvida_em = $5, resolvido_por = $6, reclamantes = $7,
       cobrancas = $8, proxima_acao = CASE WHEN $9 THEN COALESCE($10, proxima_acao) ELSE NULL END, info_insuficiente = $11, acao_de = $12, desde = $13,
-      validar = $14, ia_respondeu_em = $15, reforcos = $16, reaberta = $17 WHERE id = $1`,
-  [id, status, prim?.quando || null, prim?.autor || null, status === 'resolvido' ? res?.quando : null, status === 'resolvido' ? (resEquipe?.autor || res?.autor) : null, reclamantes,
+      validar = $14, ia_respondeu_em = $15, reforcos = $16, reaberta = $17, res_contexto = $18, res_contexto_em = $19,
+      ja_realizado = COALESCE($20, ja_realizado), retorno_morador = COALESCE($21, retorno_morador), confianca = COALESCE($22, confianca), gravidade = COALESCE($23, gravidade) WHERE id = $1`,
+  [id, status, prim?.quando || null, prim?.autor || null, status === 'resolvido' ? (porContexto ? resCtxEm : res?.quando) : null, status === 'resolvido' ? (porContexto ? 'contexto' : (resEquipe?.autor || res?.autor)) : null, reclamantes,
     evs.filter((e) => e.tipo === 'cobranca').length, aberta, est?.proxima_acao ? String(est.proxima_acao).slice(0, 200) : null, !!info, acaoDe,
-    aberta ? (ultEquipe?.quando || evs[0].quando) : null, val.join('; ') || null, primIA?.quando || null, evs.filter((e) => e.tipo === 'reforco').length, reaberta]);
+    aberta ? (ultEquipe?.quando || evs[0].quando) : null, val.join('; ') || null, primIA?.quando || null, evs.filter((e) => e.tipo === 'reforco').length, reaberta,
+    resCtx, resCtxEm, txt(est?.ja_realizado), typeof est?.retorno_morador === 'boolean' ? est.retorno_morador : null,
+    ['alta', 'media', 'baixa'].includes(est?.confianca) ? est.confianca : null, ['alta', 'media', 'baixa'].includes(est?.gravidade) ? est.gravidade : null]);
 }
 
 // ---------- execução (em segundo plano; retoma se o serviço reiniciar) ----------
@@ -351,7 +372,7 @@ export async function situacaoExec() {
 // Nunca toca em demandas, messages, chats, settings de atendimento, carteira ou qualquer outro dado de produção.
 export async function limpar() {
   await initAuditoria();
-  const manter = (await execucoesConcluidas()).slice(-2).map((e) => e.id);
+  const manter = [...(await execucoesConcluidas()).slice(-2).map((e) => e.id), ...(await q(`SELECT id FROM aud_execucoes WHERE estado = 'continua'`)).rows.map((e) => e.id)];
   const r = await q(`DELETE FROM aud_execucoes WHERE NOT (id = ANY($1)) RETURNING id`, [manter]);
   const ids = r.rows.map((x) => x.id);
   if (ids.length) { await q(`DELETE FROM aud_eventos WHERE exec = ANY($1)`, [ids]); await q(`DELETE FROM aud_ocorrencias WHERE exec = ANY($1)`, [ids]); }

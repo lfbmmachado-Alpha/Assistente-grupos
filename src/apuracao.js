@@ -1,0 +1,274 @@
+// APURAÇÃO CONTÍNUA DE PENDÊNCIAS (pedido do Luiz, 21/12/2026): começa do zero em 21/12 e segue daqui para frente.
+// Usa o módulo de auditoria (tabelas aud_, só leitura das mensagens). Não altera fichas, prompts, regras nem respostas da Ana,
+// e não escreve em grupo de condomínio: o resumo vai só para o grupo de sugestões e a relação fica numa página com link privado.
+// A auditoria acumulada anterior (execuções 1 e 2) continua guardada, sem alteração.
+import crypto from 'crypto';
+import XLSX from 'xlsx';
+import { pool, getSetting, setSetting } from './db.js';
+import { gerarJSON } from './gemini.js';
+import { normalize } from './groups.js';
+import { daAlpha } from './demandas.js';
+import { sendToSuggestionGroup } from './util.js';
+import { initAuditoria, INSTR_AUD, condominios, rotulo, gravarLote, FECHADOS, STATUS, AUTOMATICA, fmtC, proximoDiaUtil18 } from './auditoria.js';
+
+const q = (sql, p) => pool.query(sql, p);
+const OFFSET = 3 * 3600 * 1000, DIA = 86400000;
+const br = (d) => new Date(new Date(d).getTime() - OFFSET);
+const p2 = (n) => String(n).padStart(2, '0');
+const iso = (d) => (d ? br(d).toISOString().slice(0, 16).replace('T', ' ') : '');
+const dmh = (d) => { if (!d) return ''; const x = br(d); return `${p2(x.getUTCDate())}/${p2(x.getUTCMonth() + 1)} ${p2(x.getUTCHours())}:${p2(x.getUTCMinutes())}`; };
+export const INICIO = new Date(Date.UTC(2026, 11, 21) + OFFSET); // 21/12/2026 00:00 de Brasília
+
+// critérios de leitura validados com a diretoria (casos 563, 569 e 534) — somados à instrução da auditoria, sem tocar na Ana
+const CRITERIOS = `
+
+LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulário. Além das MENSAGENS NOVAS você recebe o CONTEXTO ANTERIOR
+(mensagens já analisadas, só para entender a sequência: NÃO gere eventos para elas).
+1) SEQUÊNCIA: analise a conversa em ordem, não a mensagem isolada. Se o funcionário diz que vai enviar/verificar algo e a mensagem seguinte
+   (dele ou de OUTRO funcionário) entrega exatamente isso, o compromisso está CUMPRIDO: gere o evento de retorno ("atualizacao", "resposta" ou
+   "resolucao") nessa mensagem seguinte.
+2) RESOLUÇÃO PELO CONTEXTO: não exija mensagem formal de encerramento. Serviço executado e depois confirmado por vistoria ("portão de cima ok"),
+   foto/vídeo do serviço, ou morador que segue a conversa satisfeito = resolvido. Quando concluir isso SEM uma mensagem que diga "resolvido",
+   informe em "estado" resolvida_pelo_contexto = 1 frase com a evidência. Ausência de novas reclamações, SOZINHA, NÃO é resolução.
+   Nunca use uma mensagem isolada para invalidar uma resolução que o conjunto da conversa sustenta.
+3) RESPONSABILIDADE EFETIVA DA GESTÃO: assunto resolvido entre os próprios moradores em seguida (alguém trancou a grade e o vizinho já explicou
+   e se desculpou; carro na vaga e o dono já respondeu), reparo INTERNO de uma unidade, ou pergunta que perdeu o sentido NÃO são demanda:
+   use necessidade "nao" ao criar, ou, se a ocorrência já existe, informe em "estado" sem_atuacao = 1 frase com o motivo.
+4) PENDÊNCIA É PROVIDÊNCIA CONCRETA. Para cada ocorrência tocada responda em "estado":
+   ja_realizado = o que a Alpha já fez (1 frase; "" se nada);
+   proxima_acao = o que EFETIVAMENTE falta fazer (1 frase concreta; "" se nada falta);
+   retorno_morador = true se algum morador ainda espera uma resposta ou confirmação;
+   gravidade = "alta" (segurança, água, elevador, risco, dinheiro contestado), "media" ou "baixa";
+   confianca = "alta", "media" ou "baixa" (baixa quando o desfecho depende de algo que não está no grupo: telefone, conversa privada).
+   Se o funcionário diz que vai tratar NO PRIVADO/particular, marque info_insuficiente = true e confianca "baixa": não é falha dele.
+5) Demanda bem conduzida, com notícias recentes, NÃO é falha por ainda não estar concluída.
+No JSON, cada item de "estado" passa a ter:
+{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":""}`;
+
+const LOTE = 100;
+async function exClientes() { try { return JSON.parse(await getSetting('aud_ex_clientes', '["sol","maria eustela"]')); } catch { return ['sol', 'maria eustela']; } }
+
+export async function execContinua(criar = true) {
+  await initAuditoria();
+  let ex = (await q(`SELECT * FROM aud_execucoes WHERE estado = 'continua' ORDER BY id DESC LIMIT 1`)).rows[0];
+  if (!ex && criar) ex = (await q(`INSERT INTO aud_execucoes (iniciada, dias, estado, versao, resumo) VALUES ($1, 0, 'continua', 3, '{"cursor":{}}') RETURNING *`, [INICIO])).rows[0];
+  return ex || null;
+}
+
+let rodando = false;
+// lê só as mensagens novas de cada condomínio e atualiza as ocorrências
+export async function atualizar() {
+  if (rodando) return { ocupado: true };
+  rodando = true;
+  try {
+    const ex = await execContinua();
+    const cursor = { ...((ex.resumo || {}).cursor || {}) };
+    const fora = await exClientes();
+    const tot = { condominios: 0, mensagens: 0, chamadas: 0, falhas: 0 };
+    for (const c of await condominios()) {
+      if (fora.some((k) => c.condo_key === k || c.condo_key.startsWith(k + ' '))) continue; // condomínio que saiu da carteira
+      const de = new Date(Math.max(INICIO.getTime(), cursor[c.condo_key] ? new Date(cursor[c.condo_key]).getTime() : 0));
+      const msgs = (await q(`SELECT id, ts, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
+        [c.chats, de])).rows.filter((m) => !(daAlpha(m) && AUTOMATICA.test(m.text)));
+      if (!msgs.length) continue;
+      tot.condominios++;
+      for (let i = 0; i < msgs.length; i += LOTE) {
+        const lote = msgs.slice(i, i + LOTE);
+        const antes = (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE chat_jid = ANY($1) AND ts <= $2 AND ts > $3 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts DESC LIMIT 15`,
+          [c.chats, lote[0].ts, new Date(new Date(lote[0].ts).getTime() - 3 * DIA)])).rows.filter((m) => m.id !== lote[0].id).reverse();
+        const limite = new Date(new Date(lote[0].ts).getTime() - 3 * DIA);
+        const abertas = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND condo_key = $2 AND COALESCE(necessidade, 'sim') <> 'nao'
+          AND (NOT (status = ANY($4)) OR resolvida_em > $3) ORDER BY id`, [ex.id, c.condo_key, limite, FECHADOS])).rows;
+        const linha = (m) => `[${m.id}] ${fmtC(m.ts)} ${rotulo(m)}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`;
+        const entrada = `Condomínio: ${c.nome}.\n\nOCORRÊNCIAS ABERTAS:\n` +
+          (abertas.length ? abertas.map((o) => `id=${o.id} [${STATUS[o.status] || o.status}] aberta ${fmtC(o.aberta_em)} por ${o.aberta_por || '?'}: ${o.titulo}${o.ja_realizado ? ` · já feito: ${o.ja_realizado}` : ''}${o.proxima_acao ? ` · falta: ${o.proxima_acao}` : ''}`).join('\n') : '(nenhuma)') +
+          `\n\nCONTEXTO ANTERIOR (já analisado; não gere eventos):\n${antes.length ? antes.map(linha).join('\n') : '(nada)'}` +
+          `\n\nMENSAGENS NOVAS:\n${lote.map(linha).join('\n')}`;
+        let r = null;
+        try { r = await gerarJSON(INSTR_AUD + CRITERIOS, entrada, { tarefa: 'Apuração de pendências (contínua)', pensar: true }); tot.chamadas++; } catch (e) { console.error('[apuração]', c.nome, e.message); }
+        if (!r) { tot.falhas++; break; } // não avança o cursor: tenta de novo na próxima rodada
+        await gravarLote(ex.id, c, lote, abertas, r);
+        tot.mensagens += lote.length;
+        cursor[c.condo_key] = new Date(lote[lote.length - 1].ts).toISOString();
+        await q(`UPDATE aud_execucoes SET resumo = jsonb_set(COALESCE(resumo, '{}'::jsonb), '{cursor}', $2::jsonb), terminada = now() WHERE id = $1`, [ex.id, JSON.stringify(cursor)]);
+        await new Promise((ok) => setTimeout(ok, 400));
+      }
+    }
+    await q(`UPDATE aud_execucoes SET terminada = now() WHERE id = $1`, [ex.id]);
+    return tot;
+  } finally { rodando = false; }
+}
+
+// ---------- classificação gerencial (calculada dos eventos; a IA não escolhe) ----------
+export const CLASSES = ['Atendimento necessário', 'Providência pendente da Alpha', 'Retorno pendente ao morador', 'Em execução regular', 'Aguardando terceiros',
+  'Aguardando aprovação', 'Resolvida', 'Sem necessidade de atuação', 'Informações insuficientes'];
+const ACAO = CLASSES.slice(0, 3);
+function diasUteis(a, b) { // dias úteis inteiros entre duas datas
+  let n = 0; const x = br(a); const fim = br(b);
+  x.setUTCHours(0, 0, 0, 0);
+  while (x < fim) { x.setUTCDate(x.getUTCDate() + 1); if (x <= fim && ![0, 6].includes(x.getUTCDay())) n++; }
+  return n;
+}
+export function classificar(o, evs, agora = new Date()) {
+  if (o.necessidade === 'nao' || o.tipo === 'descartada' || o.status === 'cancelado_improcedente') return { classe: 'Sem necessidade de atuação', atraso: false, negligenciada: false };
+  if (o.status === 'resolvido') return { classe: 'Resolvida', atraso: false, negligenciada: false };
+  if (o.status === 'informacao_insuficiente') return { classe: 'Informações insuficientes', atraso: false, negligenciada: false };
+  const eq = evs.filter((e) => e.de === 'equipe');
+  const ultEq = eq[eq.length - 1];
+  const cobrSemResp = evs.filter((e) => e.de === 'morador' && ['cobranca', 'reforco'].includes(e.tipo) && (!ultEq || new Date(e.quando) > new Date(ultEq.quando)));
+  const parado = diasUteis(ultEq ? ultEq.quando : o.aberta_em, agora);
+  const compVenc = evs.some((e) => e.tipo === 'compromisso' && e.de === 'equipe' && !e.cumprido_em && agora > new Date(e.prazo || proximoDiaUtil18(e.quando)));
+  if (o.status === 'sem_atendimento') { const d = diasUteis(o.aberta_em, agora); return { classe: 'Atendimento necessário', atraso: d >= 1, negligenciada: d >= 2 }; }
+  if (o.status === 'aguardando_aprovacao') return { classe: 'Aguardando aprovação', atraso: false, negligenciada: parado >= 10 };
+  if (o.status === 'aguardando_terceiros' || o.status === 'agendado') {
+    // dependência externa com cobrança ativa é andamento regular; sem notícia há muito tempo, o retorno passa a ser da Alpha
+    if (parado >= 5 || cobrSemResp.length) return { classe: 'Retorno pendente ao morador', atraso: true, negligenciada: parado >= 7 };
+    return { classe: 'Aguardando terceiros', atraso: false, negligenciada: false };
+  }
+  // atendimento iniciado, em análise, encaminhado, em execução
+  const cobrVelha = cobrSemResp.some((e) => diasUteis(e.quando, agora) >= 1);
+  if (!compVenc && !cobrVelha && parado <= 3) return { classe: 'Em execução regular', atraso: false, negligenciada: false };
+  const retorno = o.retorno_morador === true || cobrSemResp.length > 0;
+  return { classe: retorno && !o.proxima_acao ? 'Retorno pendente ao morador' : (retorno && /retorn|respond|inform|confirm|avis/i.test(o.proxima_acao || '') ? 'Retorno pendente ao morador' : 'Providência pendente da Alpha'),
+    atraso: compVenc || cobrVelha || parado > 3, negligenciada: (compVenc && cobrSemResp.length > 0) || parado >= 7 };
+}
+
+export async function dados() {
+  const ex = await execContinua(false);
+  if (!ex) return null;
+  const agora = new Date();
+  const ocs = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 ORDER BY id`, [ex.id])).rows;
+  const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1 ORDER BY quando, id`, [ex.id])).rows;
+  const porOc = new Map();
+  for (const e of evs) { if (!porOc.has(e.ocorrencia)) porOc.set(e.ocorrencia, []); porOc.get(e.ocorrencia).push(e); }
+  const itens = ocs.map((o) => {
+    const l = porOc.get(o.id) || [];
+    const c = classificar(o, l, agora);
+    const ult = l[l.length - 1];
+    const desde = o.desde || o.aberta_em;
+    return { id: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
+      gravidade: o.gravidade || (o.urgencia === 'urgente' || o.urgencia === 'alta' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
+      ja_realizado: o.ja_realizado || '', falta: ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
+      por_quem: o.acao_de || o.responsavel || 'Sem responsável', retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
+      aberta_em: o.aberta_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
+      justificativa: o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || ''), confianca: o.confianca || 'media', validar: o.validar || '',
+      resolvida_em: o.resolvida_em, resolvido_por: o.resolvido_por || '', status: STATUS[o.status] || o.status, origem: o.origem || '',
+      ultima: ult ? `${dmh(ult.quando)} ${ult.autor}: ${ult.msg_texto || ult.texto || ''}`.slice(0, 220) : '',
+      evidencias: l.slice(-4).map((e) => `${dmh(e.quando)} ${e.autor} [${e.tipo}]`).join(' · ') };
+  });
+  const cont = Object.fromEntries(CLASSES.map((k) => [k, itens.filter((i) => i.classe === k).length]));
+  return { ex, agora, itens, cont, atualizada: ex.terminada, validar: itens.filter((i) => i.validar || i.confianca === 'baixa').length };
+}
+
+// ---------- página (link privado) ----------
+async function token() {
+  let t = await getSetting('apuracao_token');
+  if (!t) { t = crypto.randomBytes(18).toString('hex'); await setSetting('apuracao_token', t); }
+  return t;
+}
+export async function tokenValido(t) { const ok = await getSetting('apuracao_token'); return !!ok && t === ok; }
+export async function link() {
+  const dom = process.env.RAILWAY_PUBLIC_DOMAIN || process.env.PUBLIC_DOMAIN || '';
+  const cam = `/apuracao/${await token()}`;
+  return dom ? `https://${dom}${cam}` : cam;
+}
+const h = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const COR = { 'Atendimento necessário': '#c62828', 'Providência pendente da Alpha': '#d84315', 'Retorno pendente ao morador': '#ef6c00', 'Em execução regular': '#1565c0',
+  'Aguardando terceiros': '#5e35b1', 'Aguardando aprovação': '#5e35b1', Resolvida: '#2e7d32', 'Sem necessidade de atuação': '#616161', 'Informações insuficientes': '#ad1457' };
+export async function pagina() {
+  const d = await dados();
+  if (!d) return '<p>A apuração ainda não começou.</p>';
+  const carteiras = [...new Set(d.itens.map((i) => i.carteira))].sort();
+  const ordem = (a, b) => (b.negligenciada - a.negligenciada) || (b.atraso - a.atraso) || ({ alta: 0, media: 1, baixa: 2 }[a.gravidade] - { alta: 0, media: 1, baixa: 2 }[b.gravidade]) || (new Date(a.desde) - new Date(b.desde));
+  const cartao = (i) => `<div class="c" data-cart="${h(i.carteira)}" data-classe="${h(i.classe)}">
+    <div class="t"><span class="tag" style="background:${COR[i.classe]}">${h(i.classe)}</span>${i.negligenciada ? '<span class="tag r">sem acompanhamento</span>' : i.atraso ? '<span class="tag a">em atraso</span>' : ''}${i.gravidade === 'alta' ? '<span class="tag g">gravidade alta</span>' : ''}${i.validar || i.confianca === 'baixa' ? '<span class="tag v">validar</span>' : ''}</div>
+    <div class="p"><b>${h(i.condominio)}</b> · ${h(i.problema)} <span class="m">#${i.id}</span></div>
+    ${i.falta ? `<div class="l"><b>Falta:</b> ${h(i.falta)}</div>` : ''}
+    <div class="l"><b>Por quem:</b> ${h(i.por_quem)} · <b>carteira:</b> ${h(i.carteira)} · <b>desde:</b> ${h(dmh(i.desde))} (${i.dias_uteis_parado} dia(s) útil(eis))</div>
+    ${i.ja_realizado ? `<div class="l"><b>Já feito:</b> ${h(i.ja_realizado)}</div>` : ''}
+    ${i.justificativa ? `<div class="l m">${h(i.justificativa)}</div>` : ''}
+    ${i.ultima ? `<div class="l m">Última mensagem: ${h(i.ultima)}</div>` : ''}
+    <div class="l m">Moradores: ${i.reclamantes} · cobranças: ${i.cobrancas}${i.retorno_morador ? ' · morador aguarda retorno' : ''} · confiança ${h(i.confianca)}</div></div>`;
+  const bloco = (titulo, lista, aberto) => `<details ${aberto ? 'open' : ''}><summary>${h(titulo)} <span class="n">${lista.length}</span></summary>${lista.length ? lista.sort(ordem).map(cartao).join('') : '<p class="m">Nada aqui.</p>'}</details>`;
+  const acao = d.itens.filter((i) => ACAO.includes(i.classe));
+  const andamento = d.itens.filter((i) => ['Em execução regular', 'Aguardando terceiros', 'Aguardando aprovação'].includes(i.classe));
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>Apuração de pendências · Alpha</title><style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#f4f6f8;color:#1f2933;font-size:15px;line-height:1.4}
+header{background:#1f4e79;color:#fff;padding:14px 16px}header h1{font-size:18px;margin:0 0 4px}header p{margin:0;font-size:13px;opacity:.9}
+main{padding:12px;max-width:900px;margin:0 auto}.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
+.k div{background:#fff;border-radius:10px;padding:10px 12px;border-left:5px solid #999}.k b{font-size:22px;display:block}.k span{font-size:12.5px;color:#52606d}
+select{width:100%;padding:10px;font-size:15px;border-radius:8px;border:1px solid #cbd2d9;margin-bottom:12px;background:#fff}
+details{background:#fff;border-radius:10px;margin-bottom:10px;padding:4px 12px}summary{font-weight:700;padding:10px 0;cursor:pointer;font-size:16px}
+.n{background:#e4e7eb;border-radius:999px;padding:1px 9px;font-size:13px;margin-left:6px}
+.c{border-top:1px solid #e4e7eb;padding:10px 0}.t{margin-bottom:4px}.tag{color:#fff;border-radius:6px;padding:2px 7px;font-size:11.5px;margin-right:5px;display:inline-block;margin-bottom:3px}
+.tag.r{background:#b71c1c}.tag.a{background:#f9a825;color:#1f2933}.tag.g{background:#37474f}.tag.v{background:#ad1457}
+.p{font-size:15.5px;margin-bottom:3px}.l{font-size:13.5px;margin-top:2px}.m{color:#66788a}footer{font-size:12px;color:#66788a;padding:8px 16px 24px;max-width:900px;margin:0 auto}
+</style></head><body><header><h1>Apuração de pendências</h1><p>Desde 21/12/2026 · atualizada em ${h(dmh(d.atualizada || d.agora))} · uso restrito aos gestores</p></header><main>
+<div class="k">${CLASSES.map((k) => `<div style="border-left-color:${COR[k]}"><b>${d.cont[k]}</b><span>${h(k)}</span></div>`).join('')}</div>
+<select id="f" onchange="var v=this.value;document.querySelectorAll('.c').forEach(function(e){e.style.display=(!v||e.dataset.cart===v)?'':'none'})"><option value="">Todas as carteiras</option>${carteiras.map((c) => `<option>${h(c)}</option>`).join('')}</select>
+${bloco('Precisa de ação', acao, true)}
+${bloco('Em andamento regular', andamento, false)}
+${bloco('A validar por você', d.itens.filter((i) => (i.validar || i.confianca === 'baixa') && !ACAO.includes(i.classe)), false)}
+${bloco('Resolvidas', d.itens.filter((i) => i.classe === 'Resolvida'), false)}
+${bloco('Sem necessidade de atuação', d.itens.filter((i) => i.classe === 'Sem necessidade de atuação'), false)}
+${bloco('Informações insuficientes', d.itens.filter((i) => i.classe === 'Informações insuficientes'), false)}
+</main><footer>Leitura automática das mensagens dos grupos, em ambiente separado. Ligações e conversas privadas não aparecem. As classificações são uma proposta para conferência; não há nota de funcionário. A auditoria acumulada até 18/12 continua guardada à parte.</footer></body></html>`;
+}
+
+// ---------- resumo e planilha ----------
+export async function textoResumo() {
+  const d = await dados();
+  if (!d) return 'A apuração ainda não começou.';
+  const acao = d.itens.filter((i) => ACAO.includes(i.classe)).sort((a, b) => (b.negligenciada - a.negligenciada) || (b.atraso - a.atraso) || (new Date(a.desde) - new Date(b.desde)));
+  const lin = (i) => `• *${i.condominio}*: ${i.problema}\n   ↳ ${i.falta} · ${i.por_quem} · desde ${dmh(i.desde)}${i.negligenciada ? ' · ⚠️ sem acompanhamento' : i.atraso ? ' · em atraso' : ''}`;
+  return `📋 *Apuração de pendências* (desde 21/12 · atualizada ${dmh(d.atualizada || d.agora)})\n\n` +
+    `🔴 Atendimento necessário: ${d.cont['Atendimento necessário']}\n🟠 Providência pendente da Alpha: ${d.cont['Providência pendente da Alpha']}\n🟡 Retorno pendente ao morador: ${d.cont['Retorno pendente ao morador']}\n` +
+    `🔵 Em execução regular: ${d.cont['Em execução regular']} · aguardando terceiros: ${d.cont['Aguardando terceiros']} · aguardando aprovação: ${d.cont['Aguardando aprovação']}\n` +
+    `🟢 Resolvidas: ${d.cont.Resolvida} · sem necessidade de atuação: ${d.cont['Sem necessidade de atuação']} · informações insuficientes: ${d.cont['Informações insuficientes']}\n` +
+    (acao.length ? `\n*Precisa de ação (${acao.length}):*\n${acao.slice(0, 15).map(lin).join('\n')}${acao.length > 15 ? `\n… e mais ${acao.length - 15} na relação completa` : ''}\n` : '\nNada precisando de ação agora.\n') +
+    `\nRelação completa: ${await link()}\n_Proposta para conferência. Sem notas de funcionários._`;
+}
+export async function planilha() {
+  const d = await dados();
+  if (!d) return null;
+  const wb = XLSX.utils.book_new();
+  const lin = (i) => ({ id_ocorrencia: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classificacao: i.classe, em_atraso: i.atraso ? 'sim' : 'não', sem_acompanhamento: i.negligenciada ? 'sim' : 'não',
+    gravidade: i.gravidade, ja_realizado: i.ja_realizado, providencia_pendente: i.falta, responsavel_proxima_acao: i.por_quem, retorno_ao_morador: i.retorno_morador ? 'sim' : 'não', aberta_em: iso(i.aberta_em),
+    parada_desde: iso(i.desde), dias_uteis_parado: i.dias_uteis_parado, moradores: i.reclamantes, cobrancas: i.cobrancas, justificativa: i.justificativa, evidencias: i.evidencias, ultima_mensagem: i.ultima,
+    confianca: i.confianca, validar: i.validar, situacao_dos_eventos: i.status, resolvida_em: iso(i.resolvida_em), resolvido_por: i.resolvido_por });
+  const js = (n, l) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.length ? l.map(lin) : [{ aviso: 'sem dados' }]), n);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Apuração de pendências — desde 21/12/2026'], [`Atualizada em ${iso(d.atualizada || d.agora)}`], [''],
+    ['Ambiente separado: nenhuma ficha, regra ou resposta da Ana é alterada. Proposta para conferência, sem notas.'], [''], ['Classificação', 'Ocorrências'], ...CLASSES.map((k) => [k, d.cont[k]])]), 'Resumo');
+  js('Precisa de ação', d.itens.filter((i) => ACAO.includes(i.classe)));
+  js('Em andamento', d.itens.filter((i) => ['Em execução regular', 'Aguardando terceiros', 'Aguardando aprovação'].includes(i.classe)));
+  js('Resolvidas', d.itens.filter((i) => i.classe === 'Resolvida'));
+  js('Sem atuação e insuficientes', d.itens.filter((i) => ['Sem necessidade de atuação', 'Informações insuficientes'].includes(i.classe)));
+  js('A validar', d.itens.filter((i) => i.validar || i.confianca === 'baixa'));
+  js('Todas', d.itens);
+  const x = br(new Date());
+  return { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), fileName: `Apuracao_pendencias_${p2(x.getUTCDate())}-${p2(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}.xlsx` };
+}
+
+// ---------- agenda: atualiza em horários fixos (padrão 12:00 e 17:30) e manda o resumo às 18:00, só no grupo de sugestões ----------
+export async function rodarApuracao() {
+  if ((await getSetting('apuracao_ligada', 'nao')) !== 'sim') return;
+  const x = br(new Date());
+  if ([0].includes(x.getUTCDay()) && (await getSetting('apuracao_domingo', 'nao')) !== 'sim') return;
+  const min = x.getUTCHours() * 60 + x.getUTCMinutes();
+  const dia = x.toISOString().slice(0, 10);
+  const horas = String(await getSetting('apuracao_horas', '12:00,17:30')).split(',').map((s) => s.trim()).filter(Boolean);
+  for (const hh of horas) {
+    const [a, b] = hh.split(':').map(Number);
+    const alvo = a * 60 + (b || 0);
+    if (min >= alvo && min < alvo + 45 && (await getSetting('apuracao_ult')) !== `${dia} ${hh}`) {
+      await setSetting('apuracao_ult', `${dia} ${hh}`);
+      const r = await atualizar();
+      console.log('[apuração]', hh, JSON.stringify(r));
+    }
+  }
+  if (min >= 18 * 60 && min < 19 * 60 && !rodando && (await getSetting('apuracao_resumo')) !== dia) {
+    await setSetting('apuracao_resumo', dia);
+    await sendToSuggestionGroup(await textoResumo());
+  }
+}
