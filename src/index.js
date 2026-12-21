@@ -60,7 +60,8 @@ app.get('/api/idas/:token', async (req, res) => {
     const pendencias = await planilhaPendencias().catch((e) => { console.error('[planilha] pendências', e.message); return null; });
     const { planilhaAtendimento } = await import('./atendimento.js');
     const atendimento = await planilhaAtendimento(30).catch((e) => { console.error('[planilha] atendimento', e.message); return null; });
-    res.json({ atualizado: new Date().toISOString(), idas: await planilhaIdas(), leituras: await planilhaLeituras().catch(() => null), painel, pendencias, atendimento });
+    const apuracao = await import('./apuracao.js').then((P) => P.planilhaApuracao()).catch((e) => { console.error('[planilha] apuração', e.message); return null; });
+    res.json({ atualizado: new Date().toISOString(), idas: await planilhaIdas(), leituras: await planilhaLeituras().catch(() => null), painel, pendencias, atendimento, apuracao });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
 

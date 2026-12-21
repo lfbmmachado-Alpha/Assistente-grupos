@@ -15,7 +15,7 @@
  */
 
 const URL_IDAS = 'COLE_AQUI_O_LINK_DO_!planilha';
-const VERSAO = 'versão 04/12 v2'; // aparece no aviso ao atualizar: confirma que o código novo está valendo
+const VERSAO = 'versão 21/12'; // aparece no aviso ao atualizar: confirma que o código novo está valendo
 
 // Só se o script for criado FORA da planilha (em script.google.com → Novo projeto):
 // cole aqui o ID da planilha (o trecho entre /d/ e /edit no endereço dela). Dentro da planilha, deixe vazio.
@@ -152,6 +152,7 @@ function atualizarIdas() {
   if (dados.leituras) etapa('Leituras', () => escreverLeituras(ss, dados.leituras));
   if (dados.pendencias) etapa('Pendências', () => escreverPendencias(ss, dados.pendencias));
   if (dados.atendimento) etapa('Atendimento', () => escreverAtendimento(ss, dados.atendimento));
+  if (dados.apuracao) etapa('Apuração', () => escreverApuracao(ss, dados.apuracao));
   etapa('Assembleia', () => {
     if (!ss.getSheetByName(ABA_ASSEMBLEIA)) criarAssembleia(ss);
     ss.getSheetByName(ABA_ASSEMBLEIA).getRange('H2').setValue('Atualizado em ' + quando);
@@ -1202,4 +1203,65 @@ function escreverAtendimento(ss, A) {
   titulo('Quem respondeu', 'pessoa da equipe que deu a 1ª resposta');
   tabela(['Pessoa', 'Respostas', '1ª resposta (média)'], A.porQuem.map((p) => [p.nome, p.respostas, h(p.tempoMedio)]));
   r.setFrozenRows(2);
+}
+
+// ---------------------------------------------------------------- aba Apuração
+// Pendências apuradas a partir de 21/12/2026 (apuração nova, separada das pendências acumuladas da aba "Pendências").
+const ABA_APUR = 'Apuração';
+function escreverApuracao(ss, A) {
+  let r = ss.getSheetByName(ABA_APUR);
+  if (!r) r = ss.insertSheet(ABA_APUR, 1);
+  const COLS = ['#', 'Condomínio', 'Carteira', 'Problema', 'Classificação', 'Prazo', 'Gravidade', 'Já feito', 'Falta fazer', 'Por quem', 'Parada desde', 'Dias úteis', 'Morador aguarda', 'Confiança', 'Justificativa'];
+  const nc = COLS.length;
+  if (r.getFilter()) r.getFilter().remove();
+  r.getRange(1, 1, r.getMaxRows(), r.getMaxColumns()).breakApart();
+  r.clear();
+  r.clearConditionalFormatRules();
+  if (r.getMaxColumns() < nc) r.insertColumnsAfter(r.getMaxColumns(), nc - r.getMaxColumns());
+  r.setHiddenGridlines(true);
+  [50, 160, 95, 240, 190, 120, 80, 220, 240, 130, 100, 65, 80, 80, 260].forEach((w, i) => r.setColumnWidth(i + 1, w));
+  r.getRange(1, 1, r.getMaxRows(), nc).setFontFamily('Roboto').setFontSize(10).setVerticalAlignment('middle').setFontColor(TEXTO);
+  r.getRange(1, 1, 1, nc).merge().setValue('Apuração de pendências').setFontFamily('Montserrat').setFontSize(18).setFontWeight('bold').setFontColor(BRANCO).setBackground(AZUL);
+  r.getRange(2, 1, 1, nc).merge().setValue('Conta só o que surgiu a partir de ' + A.desde + ' · atualizada em ' + A.atualizada + ' · proposta para conferência, sem notas de funcionários')
+    .setFontSize(9).setFontColor('#c9d3e6').setBackground(AZUL);
+  r.setRowHeight(1, 40); r.setRowHeight(2, 22);
+  // resumo por classificação (linhas 4 a 6)
+  const CORES = { 'Atendimento necessário': RUIM, 'Providência pendente da Alpha': '#d84315', 'Retorno pendente ao morador': '#ef6c00', 'Em execução regular': '#1565c0',
+    'Aguardando terceiros': '#5e35b1', 'Aguardando aprovação': '#5e35b1', 'Resolvida': OK, 'Sem necessidade de atuação': SUAVE, 'Informações insuficientes': '#ad1457' };
+  const acao = (A.cont['Atendimento necessário'] || 0) + (A.cont['Providência pendente da Alpha'] || 0) + (A.cont['Retorno pendente ao morador'] || 0);
+  r.getRange(4, 1, 1, 3).merge().setValue('PRECISA DE AÇÃO').setFontSize(8).setFontWeight('bold').setFontColor(SUAVE).setHorizontalAlignment('center');
+  r.getRange(5, 1, 1, 3).merge().setValue(acao).setFontSize(22).setFontWeight('bold').setFontFamily('Montserrat').setFontColor(acao ? RUIM : OK).setHorizontalAlignment('center');
+  r.getRange(4, 1, 2, 3).setBackground('#f3f6fb').setBorder(true, true, true, true, null, null, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+  r.setRowHeight(5, 38);
+  const res = A.classes.map((k) => [k, A.cont[k] || 0]);
+  r.getRange(4, 5, 1, 2).setValues([['Classificação', 'Ocorrências']]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL);
+  r.getRange(5, 5, res.length, 2).setValues(res).setBackground(BRANCO).setBorder(true, true, true, true, true, true, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+  res.forEach((x, i) => r.getRange(5 + i, 5).setFontColor(CORES[x[0]] || TEXTO).setFontWeight('bold'));
+  r.getRange(5, 6, res.length, 1).setHorizontalAlignment('center').setFontWeight('bold');
+  // tabela
+  const h = 5 + res.length + 1;
+  r.getRange(h, 1, 1, nc).setValues([COLS]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL).setHorizontalAlignment('center').setWrap(true);
+  r.setRowHeight(h, 30);
+  r.setFrozenRows(0);
+  const linhas = (A.itens || []).map((x) => [x.id, x.condominio, x.carteira, x.problema, x.classe, x.prazo, x.gravidade, x.feito, x.falta, x.quem, x.desde, x.dias, x.aguarda, x.confianca, x.justificativa]);
+  if (linhas.length) {
+    r.getRange(h + 1, 1, linhas.length, nc).setNumberFormat('@').setValues(linhas.map((l) => l.map((v) => String(v == null ? '' : v)))).setBackground(BRANCO).setVerticalAlignment('top');
+    r.getRange(h + 1, 1, linhas.length, 1).setHorizontalAlignment('center').setFontColor(SUAVE);
+    r.getRange(h + 1, 2, linhas.length, 1).setFontWeight('bold');
+    [4, 8, 9, 15].forEach((c) => r.getRange(h + 1, c, linhas.length, 1).setWrap(true));
+    r.getRange(h + 1, 15, linhas.length, 1).setFontSize(9).setFontColor('#4a5568');
+    [5, 6, 7, 11, 12, 13, 14].forEach((c) => r.getRange(h + 1, c, linhas.length, 1).setHorizontalAlignment('center'));
+    r.getRange(h, 1, linhas.length + 1, nc).createFilter();
+  } else {
+    r.getRange(h + 1, 1, 1, nc).merge().setValue('Nenhuma ocorrência apurada ainda. A leitura roda às 12h e às 17h30; no WhatsApp: !apuracao atualizar').setFontColor(SUAVE);
+  }
+  const n = Math.max(linhas.length, 1);
+  const cl = r.getRange(h + 1, 5, n, 1), pz = r.getRange(h + 1, 6, n, 1), cf = r.getRange(h + 1, 14, n, 1), gv = r.getRange(h + 1, 7, n, 1);
+  const regra = (rg, txt, fundo, cor) => SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(txt).setBackground(fundo).setFontColor(cor).setBold(true).setRanges([rg]).build();
+  r.setConditionalFormatRules([
+    regra(cl, 'Atendimento necessário', '#fdecea', RUIM), regra(cl, 'Providência pendente da Alpha', '#fbe9e7', '#d84315'), regra(cl, 'Retorno pendente ao morador', '#fff3e0', '#e65100'),
+    regra(cl, 'Em execução regular', '#e8f0fe', '#1565c0'), regra(cl, 'Aguardando terceiros', '#ede7f6', '#5e35b1'), regra(cl, 'Aguardando aprovação', '#ede7f6', '#5e35b1'),
+    regra(cl, 'Resolvida', '#e6f4ea', OK), regra(cl, 'Sem necessidade de atuação', CINZA, SUAVE), regra(cl, 'Informações insuficientes', '#fce4ec', '#ad1457'),
+    regra(pz, 'Sem acompanhamento', '#fdecea', RUIM), regra(pz, 'Em atraso', '#fff4cc', '#7f6000'), regra(cf, 'Validar', '#fce4ec', '#ad1457'), regra(gv, 'Alta', '#fdecea', RUIM),
+  ]);
 }
