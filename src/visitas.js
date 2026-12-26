@@ -46,8 +46,8 @@ export async function initVisitas() {
 export async function ajustarOrdinarias() {
   await q(`
     WITH cand AS (
-      SELECT v.id, v.condo_key, (CASE WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END) AS sem,
-             ROW_NUMBER() OVER (PARTITION BY v.condo_key, (CASE WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END)
+      SELECT v.id, v.condo_key, (CASE WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-26' AND (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') < DATE '2027-01-02' THEN TIMESTAMP '2026-12-26' WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2027-01-02' AND (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') < DATE '2027-01-10' THEN TIMESTAMP '2027-01-02' WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END) AS sem,
+             ROW_NUMBER() OVER (PARTITION BY v.condo_key, (CASE WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-26' AND (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') < DATE '2027-01-02' THEN TIMESTAMP '2026-12-26' WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2027-01-02' AND (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') < DATE '2027-01-10' THEN TIMESTAMP '2027-01-02' WHEN (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(v.entrada, v.saida, v.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END)
                                 ORDER BY COALESCE(v.entrada, v.saida, v.ultima_atividade)) AS ordem
       FROM visitas v
       WHERE v.tipo <> 'ordinaria'
@@ -56,7 +56,7 @@ export async function ajustarOrdinarias() {
     WHERE id IN (
       SELECT c.id FROM cand c WHERE c.ordem = 1 AND NOT EXISTS (
         SELECT 1 FROM visitas o WHERE o.condo_key = c.condo_key AND o.tipo = 'ordinaria'
-          AND (CASE WHEN (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END) = c.sem))`);
+          AND (CASE WHEN (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-26' AND (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') < DATE '2027-01-02' THEN TIMESTAMP '2026-12-26' WHEN (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2027-01-02' AND (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') < DATE '2027-01-10' THEN TIMESTAMP '2027-01-02' WHEN (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') >= DATE '2026-12-20' THEN date_trunc('week', (COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') + interval '1 day') - interval '1 day' ELSE date_trunc('week', COALESCE(o.entrada, o.saida, o.ultima_atividade) AT TIME ZONE 'America/Sao_Paulo') END) = c.sem))`);
 }
 
 async function criarTabelas() {
@@ -101,19 +101,32 @@ export { diaBR };
 // Antes dessa data valia segunda a domingo: o histórico continua contado como era, e a última semana antiga vai de 14/12 a 19/12.
 // offset -1 = semana passada
 export const CORTE_SEMANA = new Date(Date.UTC(2026, 11, 20) + OFFSET); // domingo 20/12/2026 00:00 de Brasília
-export function semana(offset = 0, ref = new Date()) {
+// Exceção pedida pelo Luiz em 26/12/2026: a semana do Ano-Novo vai de SÁBADO 26/12 a SEXTA 01/01.
+// Então a semana anterior fecha na sexta 25/12 e o sábado 02/01 já conta para a semana seguinte (02/01 a 09/01). Depois volta domingo a sábado.
+const INICIOS_ESPECIAIS = { '2026-12-27': '2026-12-26', '2027-01-03': '2027-01-02' }; // domingo em que a semana começaria → dia em que começa de fato
+const diaIsoBR = (d) => new Date(d.getTime() - OFFSET).toISOString().slice(0, 10);
+function inicioAjustado(dom) { // recebe o domingo 00:00 (Brasília) e devolve o início real daquela semana
+  const esp = INICIOS_ESPECIAIS[diaIsoBR(dom)];
+  return esp ? new Date(Date.parse(`${esp}T00:00:00Z`) + OFFSET) : dom;
+}
+// semana que contém `ref` (sem deslocamento)
+function semanaDe(ref) {
   const br = new Date(ref.getTime() - OFFSET);
   const DIA = 86400000;
   if (ref.getTime() >= CORTE_SEMANA.getTime()) {
-    const inicio = new Date(Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate() - br.getUTCDay() + offset * 7) + OFFSET); // 0 = domingo
-    if (inicio.getTime() >= CORTE_SEMANA.getTime()) return { inicio, fim: new Date(inicio.getTime() + 7 * DIA) };
-    // caiu antes da mudança: devolve a semana antiga (segunda a domingo) correspondente, cortada em 20/12
-    const seg = new Date(inicio.getTime() + DIA);
-    return { inicio: seg, fim: new Date(Math.min(seg.getTime() + 7 * DIA, CORTE_SEMANA.getTime())) };
+    const dom = new Date(Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate() - br.getUTCDay()) + OFFSET); // 0 = domingo
+    let inicio = inicioAjustado(dom), fim = inicioAjustado(new Date(dom.getTime() + 7 * DIA));
+    if (ref.getTime() >= fim.getTime()) { inicio = fim; fim = inicioAjustado(new Date(dom.getTime() + 14 * DIA)); } // sábado que já pertence à semana seguinte
+    return { inicio, fim };
   }
-  const dow = (br.getUTCDay() + 6) % 7; // 0 = segunda (regra antiga)
-  const inicio = new Date(Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate() - dow + offset * 7) + OFFSET);
-  return { inicio, fim: new Date(Math.min(inicio.getTime() + 7 * DIA, Math.max(CORTE_SEMANA.getTime(), inicio.getTime() + DIA))) };
+  const dow = (br.getUTCDay() + 6) % 7; // 0 = segunda (regra antiga, até 19/12/2026)
+  const inicio = new Date(Date.UTC(br.getUTCFullYear(), br.getUTCMonth(), br.getUTCDate() - dow) + OFFSET);
+  return { inicio, fim: new Date(Math.min(inicio.getTime() + 7 * DIA, CORTE_SEMANA.getTime())) };
+}
+export function semana(offset = 0, ref = new Date()) {
+  let s = semanaDe(ref);
+  for (let i = 0; i < Math.abs(offset); i++) s = semanaDe(offset < 0 ? new Date(s.inicio.getTime() - 1) : new Date(s.fim.getTime()));
+  return s;
 }
 function agoraBR() {
   const br = new Date(Date.now() - OFFSET);
