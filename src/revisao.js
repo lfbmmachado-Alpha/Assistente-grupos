@@ -320,3 +320,17 @@ export async function iniciarApuracao1221b() {
   if (r && !r.ocupado) await sendToSuggestionGroup(`${await P.textoResumo()}\n\nNa planilha Controle Sindico a relação fica na aba *Apuração* (atualiza junto com as demais abas).`);
 }
 
+
+// 26/12/2026: semana excepcional (sábado 26/12 a sexta 01/01). Luiz pediu para reenviar, no grupo de cada vistoriador, as vistorias da semana.
+export async function reenviarSemana1226() {
+  const chave = 'reenvio_semana_20261226';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-27T02:00:00Z')) return; // só hoje, até 23h
+  await setSetting(chave, new Date().toISOString());
+  const { ajustarOrdinarias } = await import('./visitas.js');
+  await ajustarOrdinarias().catch(() => {});
+  const { enviarFaltando } = await import('./diario.js');
+  const r = await enviarFaltando({ geral: false });
+  await sendToSuggestionGroup(r ? `📤 Semana de vistorias de sábado 26/12 a sexta 01/01: lista do que falta reenviada no grupo de cada vistoriador (${r}).`
+    : '⚠️ Não reenviei as vistorias da semana: não achei pendência ou não achei os grupos dos vistoriadores.');
+}
