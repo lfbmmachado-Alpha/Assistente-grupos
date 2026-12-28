@@ -183,6 +183,20 @@ export async function registrarLista(texto, { origem = 'grupo', avisarFalhas = t
   return { linhas: linhas.length, novas, naoAchei };
 }
 
+// Pedido do Luiz (28/12/2026): a leitura NÃO pode ser puxada para o mês anterior.
+// Se a data prevista cai no começo do mês (dia 01, 02...) numa semana que começou no mês anterior,
+// ela só entra na lista a partir do dia 1º e vale até o fim da semana seguinte (sem contar como atrasada).
+export function estadoPrevista(alvo, ref) {
+  const { ini, fim } = semanaDe(ref);
+  const sa = semanaDe(alvo);
+  const vira = sa.ini.slice(0, 7) < alvo.slice(0, 7); // a semana da data prevista começou no mês anterior
+  const abre = vira ? `${alvo.slice(0, 7)}-01` : sa.ini;
+  const fecha = vira ? somaDias(sa.fim, 7) : sa.fim;
+  if (ref < abre) return 'futura';
+  if (fecha < ini) return 'atrasada';
+  return 'semana'; // vale a semana inteira (seg–sex), não o dia
+}
+
 // ---------- situação: o que vence na semana, o que está atrasado, o que foi feito ----------
 export async function situacao(ref = hojeBR()) {
   const { ini, fim } = semanaDe(ref);
@@ -205,9 +219,7 @@ export async function situacao(ref = hojeBR()) {
     let estado;
     if (feitaSemana) estado = 'feita';
     else if (!alvo) estado = 'sem_historico';
-    else if (alvo < ini) estado = 'atrasada';
-    else if (alvo <= fim) estado = 'semana'; // vale a semana inteira (seg–sex), não o dia
-    else estado = 'futura';
+    else estado = estadoPrevista(alvo, ref);
     if (estado === 'futura' && antecipar[c.chave] === ini) estado = 'semana';
     // quem faz a leitura deste condomínio: quem fez a desta semana, senão quem fez a última (lista do grupo de controle)
     const executor = (feitaSemana?.quem) || [...hist].reverse().find((l) => l.quem)?.quem || null;
