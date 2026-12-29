@@ -251,16 +251,19 @@ async function grupoDe(quem) {
   try { return (await gruposPessoas([quem]))[normalize(quem)] || null; } catch { return null; }
 }
 const retornoLigado = async () => (await getSetting('portao_retorno', 'sim')) !== 'nao';
-// confirma a baixa no grupo de quem enviou (só para mensagem recente: releitura de mensagem antiga registra em silêncio)
-async function confirmarAoAutor(por, res, quando, ref) {
+// Confirma a baixa e agradece a quem enviou, no grupo da equipe (Sindicância geral), dizendo se o vídeo ficou guardado no Dropbox
+// (pedido do Luiz, 29/12 20h). Sem esse grupo definido, cai no grupo do próprio vistoriador. Mensagem antiga relida: registra em silêncio.
+async function confirmarAoAutor(por, res, quando, ref, salvo = null) {
   if (!(await retornoLigado()) || Date.now() - new Date(ref || quando).getTime() > 45 * 60000) return;
-  const g = await grupoDe(por);
+  const g = (await grupoEnvio().catch(() => null)) || (await grupoDe(por));
   if (!g) return;
   const novos = res.filter((r) => r.resultado === 'novo').map((r) => r.nome);
   const rep = res.filter((r) => r.resultado !== 'novo').map((r) => r.nome);
+  const guardado = salvo === true ? ' Vídeo guardado no acervo. 💾' : salvo === false ? ' ⚠️ O vídeo ainda não ficou guardado no acervo.' : '';
+  const quem = por && !/^telefone da alpha$/i.test(por) ? `, ${por}` : '';
   const linhas = [];
-  if (novos.length) linhas.push(`✅ *Vídeo do portão no manual registrado:* ${novos.join(', ')} (${ddmm(diaBR(quando))}). Obrigada, ${por}!`);
-  if (rep.length) linhas.push(`ℹ️ ${rep.join(', ')} já ${rep.length > 1 ? 'tinham' : 'tinha'} vídeo no controle. Anotei o novo envio.`);
+  if (novos.length) linhas.push(`✅ *Vídeo do portão no manual registrado:* ${novos.join(', ')} (${ddmm(diaBR(quando))}).${guardado} Obrigada${quem}!`);
+  if (rep.length) linhas.push(`ℹ️ ${rep.join(', ')} já ${rep.length > 1 ? 'tinham' : 'tinha'} vídeo no controle. Anotei o novo envio${quem ? ` de${quem.slice(1)}` : ''}.${novos.length ? '' : guardado}${novos.length ? '' : ` Obrigada${quem}!`}`);
   if (linhas.length) await sendText(g.jid, linhas.join('\n'));
 }
 // ---------- acervo no Dropbox ----------
@@ -296,8 +299,12 @@ async function baixar(condos, { quando, por, msgId, ids, autor = null, ref = nul
   }
   { const k = (await q(`SELECT key_json FROM portao_msgs WHERE id = $1`, [msgId])).rows[0]?.key_json;
     let key = keyExtra; try { if (k) key = JSON.parse(k); } catch {}
-    guardarVideo(condos.map((c) => c.nome), key, { avisar: acervo }).catch((e) => console.error('[portão] acervo', e.message)); }
-  if (!acervo) confirmarAoAutor(por, res, quando, ref).catch((e) => console.error('[portão] confirmação', e.message));
+    // guarda primeiro e confirma depois, para a confirmação dizer se o vídeo ficou guardado
+    (async () => {
+      const ligado = await DBX.conectado();
+      const salvo = await guardarVideo(condos.map((c) => c.nome), key, { avisar: acervo });
+      if (!acervo) await confirmarAoAutor(por, res, quando, ref, ligado ? salvo : null);
+    })().catch((e) => console.error('[portão] acervo/confirmação', e.message)); }
   const chave = condos.map((c) => chaveDoNome(c.nome)).join(',');
   await q(`UPDATE portao_msgs SET chave = $2 WHERE id = ANY($1)`, [ids, chave]);
   if (autor) await q(`UPDATE portao_msgs SET chave = $2 WHERE autor_id = $1 AND video AND chave IS NULL AND ${SO_MIDIA} AND ts >= $3 AND ts <= $4`,
