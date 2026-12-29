@@ -334,3 +334,19 @@ export async function reenviarSemana1226() {
   await sendToSuggestionGroup(r ? `📤 Semana de vistorias de sábado 26/12 a sexta 01/01: lista do que falta reenviada no grupo de cada vistoriador (${r}).`
     : '⚠️ Não reenviei as vistorias da semana: não achei pendência ou não achei os grupos dos vistoriadores.');
 }
+
+// 29/12/2026: a Alpha não é mais síndica do Viena D. Sai do quadro de vistorias, das leituras e da apuração; o grupo segue monitorado.
+export async function quadro1229() {
+  const chave = 'quadro_20261229';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2027-01-12T03:00:00Z')) return;
+  const { removerDaCarteira } = await import('./visitas.js');
+  const { pool } = await import('./db.js');
+  const r = await removerDaCarteira('Viena D');
+  const l = await pool.query(`UPDATE leituras_cad SET ativo = FALSE WHERE chave = 'viena d' AND ativo`);
+  let fora; try { fora = JSON.parse(await getSetting('aud_ex_clientes', '["sol","maria eustela"]')); } catch { fora = ['sol', 'maria eustela']; }
+  if (!fora.includes('viena d')) await setSetting('aud_ex_clientes', JSON.stringify([...fora, 'viena d']));
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup('🔁 *Quadro atualizado (29/12):*\n' +
+    `➖ *Viena D* ${r.length ? 'saiu do quadro de vistorias' : 'já não estava no quadro de vistorias'}${l.rowCount ? ' e das leituras' : ' (nas leituras já não estava ativo)'}; também saiu da apuração. O grupo continua monitorado.`);
+}
