@@ -413,3 +413,15 @@ export async function areas1229() {
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(`🗂️ *Apuração:* coluna *Área* criada (Administrativo ou Operacional). ${r.feitas} de ${r.faltavam} ocorrência(s) classificadas.\nPara trocar: *!apuracao corrigir <número> administrativo* (ou operacional).`);
 }
+
+// 29/12/2026 11:27: leitura avulsa pedida pelo Luiz.
+export async function leituraPedida1229() {
+  const chave = 'apuracao_pedida_20261229_1127';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-29T18:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const r = await P.atualizar();
+  if (r?.ocupado) { setTimeout(() => leituraPedida1229().catch((e) => console.error('[leitura pedida]', e.message)), 2 * 60 * 1000); return; }
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(`🔄 *Apuração:* leitura pedida feita. ${r.mensagens} mensagem(ns) nova(s) em ${r.condominios} condomínio(s)${r.em_espera ? `; ${r.em_espera} de morador aguardando a conversa terminar` : ''}${r.falhas ? `; ${r.falhas} falha(s)` : ''}. A aba atualiza em até 10 minutos.`);
+}
