@@ -9,7 +9,7 @@ import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js
 import { initSugestoes } from './sugestoes.js';
 import { rodarAnaliseSemanal } from './atendimento.js';
 import { rodarDiario } from './diario.js';
-import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, limpeza1212, limpeza1214, trocarResponsaveis1209, reverVacuo1209, quadro1218, quadro1218b, reenviarCobranca1218, reenviarSemana1226, quadro1229, portador1220 } from './revisao.js';
+import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, limpeza1212, limpeza1214, trocarResponsaveis1209, reverVacuo1209, quadro1218, quadro1218b, reenviarCobranca1218, reenviarSemana1226, quadro1229, apuracaoAgora1229, portador1220 } from './revisao.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -149,6 +149,7 @@ setTimeout(() => portador1220().catch((e) => console.error('[portador1220]', e.m
 setTimeout(() => reenviarCobranca1218().catch((e) => console.error('[reenvio1218]', e.message)), 170 * 1000);
 setTimeout(() => reenviarSemana1226().catch((e) => console.error('[reenvio1226]', e.message)), 60 * 1000);
 setTimeout(() => quadro1229().catch((e) => console.error('[quadro1229]', e.message)), 90 * 1000);
+setTimeout(() => apuracaoAgora1229().catch((e) => console.error('[apuração agora]', e.message)), 120 * 1000);
 setTimeout(() => trocarResponsaveis1209().catch((e) => console.error('[quadro]', e.message)), 100 * 1000);
 setTimeout(() => reverVacuo1209().catch((e) => console.error('[vácuo]', e.message)), 4 * 60 * 1000);
 

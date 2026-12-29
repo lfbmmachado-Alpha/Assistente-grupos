@@ -350,3 +350,15 @@ export async function quadro1229() {
   await sendToSuggestionGroup('🔁 *Quadro atualizado (29/12):*\n' +
     `➖ *Viena D* ${r.length ? 'saiu do quadro de vistorias' : 'já não estava no quadro de vistorias'}${l.rowCount ? ' e das leituras' : ' (nas leituras já não estava ativo)'}; também saiu da apuração. O grupo continua monitorado.`);
 }
+
+// 29/12/2026: Luiz pediu para rodar a aba Apuração agora (uma vez).
+export async function apuracaoAgora1229() {
+  const chave = 'apuracao_agora_20261229';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-29T21:00:00Z')) return; // só hoje, até 18h
+  await setSetting(chave, new Date().toISOString());
+  const P = await import('./apuracao.js');
+  const r = await P.atualizar();
+  await sendToSuggestionGroup(r?.ocupado ? '🔄 *Apuração:* já havia uma leitura em andamento; a aba atualiza quando ela terminar.'
+    : `🔄 *Apuração rodada agora:* ${r.mensagens} mensagem(ns) novas em ${r.condominios} condomínio(s), ${r.chamadas} consulta(s) à IA${r.falhas ? `, ${r.falhas} falha(s)` : ''}. A aba *Apuração* atualiza em até 10 minutos.`);
+}
