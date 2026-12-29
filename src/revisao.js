@@ -375,3 +375,17 @@ export async function apuracao2h1229() {
   await sendToSuggestionGroup('⏱️ *Apuração:* agora a cada 2 horas, das 8h às 20h (menos aos domingos).\n' + (r?.ocupado ? 'Já há uma leitura em andamento.'
     : `Leitura de agora: ${r.mensagens} mensagem(ns) nova(s) em ${r.condominios} condomínio(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}. A aba atualiza em até 10 minutos.`));
 }
+
+// 29/12/2026: respostas da equipe sem assinatura (ex.: chamado 1544) estavam sendo lidas como de morador; relê só elas.
+export async function releituraEquipe1229() {
+  const chave = 'releitura_equipe_20261229';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-31T03:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const r = await P.relerRespostas();
+  if (r?.ocupado) { setTimeout(() => releituraEquipe1229().catch((e) => console.error('[releitura]', e.message)), 3 * 60 * 1000); return; }
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup('🔁 *Apuração:* respostas da equipe sem assinatura "Alpha" agora contam como retorno.\n' +
+    `Releitura: ${r.respostas} retorno(s) registrado(s), ${r.condominios} condomínio(s) revisto(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}.` +
+    (r.nomes.length ? `\nQuem foi reconhecido agora: ${r.nomes.join(', ')}. Se algum não for da equipe, me avise.` : ''));
+}

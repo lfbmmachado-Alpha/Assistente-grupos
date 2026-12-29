@@ -8,6 +8,8 @@ import { pool, getSetting, setSetting } from './db.js';
 import { gerarJSON } from './gemini.js';
 import { normalize } from './groups.js';
 import { daAlpha } from './demandas.js';
+import { config } from './config.js';
+import { digitos, getList, getVistoriadores } from './util.js';
 import { sendToSuggestionGroup } from './util.js';
 import { initAuditoria, INSTR_AUD, condominios, rotulo, gravarLote, FECHADOS, STATUS, AUTOMATICA, fmtC, proximoDiaUtil18 } from './auditoria.js';
 
@@ -50,6 +52,18 @@ No JSON, cada item de "estado" passa a ter:
 {"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":""}`;
 
 const LOTE = 100;
+// Quem é da equipe mesmo sem assinar "Alpha": número cadastrado (!aqui, EQUIPE_NUMEROS, vistoriadores, equipe aprendida) ou a Cherubina.
+export async function marcarEquipe(msgs) {
+  const admins = await getList('admins'); const nao = await getList('nao_equipe'); const vist = await getVistoriadores();
+  let auto = []; try { auto = JSON.parse(await getSetting('equipe_auto', '[]')); } catch {}
+  for (const m of msgs) {
+    if (daAlpha(m)) continue;
+    const id = digitos(m.author_jid);
+    if (id && nao.includes(id)) continue;
+    if ((id && (admins.includes(id) || config.equipe.includes(id) || vist[id] || auto.includes(id))) || /^\s*cheru/i.test(m.author_name || '')) m.da_equipe = true;
+  }
+  return msgs;
+}
 async function exClientes() { try { return JSON.parse(await getSetting('aud_ex_clientes', '["sol","maria eustela"]')); } catch { return ['sol', 'maria eustela']; } }
 
 export async function execContinua(criar = true) {
@@ -81,8 +95,9 @@ export async function atualizar() {
     for (const c of await condominios()) {
       if (fora.some((k) => c.condo_key === k || c.condo_key.startsWith(k + ' '))) continue; // condomínio que saiu da carteira
       const de = new Date(Math.max(INICIO.getTime(), cursor[c.condo_key] ? new Date(cursor[c.condo_key]).getTime() : 0));
-      let msgs = (await q(`SELECT id, ts, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
+      let msgs = (await q(`SELECT id, ts, author_jid, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
         [c.chats, de])).rows.filter((m) => !(daAlpha(m) && AUTOMATICA.test(m.text)));
+      await marcarEquipe(msgs);
       // Conversa ainda acontecendo: não classifica pela metade. Se a última mensagem do grupo tem menos de N minutos (padrão 20),
       // a rajada em curso fica para a próxima leitura, quando o desfecho ("era o meu controle", "já resolveu") já estará na conversa.
       if (msgs.length && Date.now() - new Date(msgs[msgs.length - 1].ts).getTime() < espera) {
@@ -95,8 +110,9 @@ export async function atualizar() {
       tot.condominios++;
       for (let i = 0; i < msgs.length; i += LOTE) {
         const lote = msgs.slice(i, i + LOTE);
-        const antes = (await q(`SELECT id, ts, author_name, from_me, text FROM messages WHERE chat_jid = ANY($1) AND ts <= $2 AND ts > $3 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts DESC LIMIT 15`,
+        const antes = (await q(`SELECT id, ts, author_jid, author_name, from_me, text FROM messages WHERE chat_jid = ANY($1) AND ts <= $2 AND ts > $3 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts DESC LIMIT 15`,
           [c.chats, lote[0].ts, new Date(new Date(lote[0].ts).getTime() - 3 * DIA)])).rows.filter((m) => m.id !== lote[0].id).reverse();
+        await marcarEquipe(antes);
         const limite = new Date(new Date(lote[0].ts).getTime() - 3 * DIA);
         const abertas = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND condo_key = $2 AND COALESCE(necessidade, 'sim') <> 'nao'
           AND (NOT (status = ANY($4)) OR resolvida_em > $3) ORDER BY id`, [ex.id, c.condo_key, limite, FECHADOS])).rows;
@@ -117,6 +133,48 @@ export async function atualizar() {
     }
     await q(`UPDATE aud_execucoes SET terminada = now() WHERE id = $1`, [ex.id]);
     return tot;
+  } finally { rodando = false; }
+}
+
+// Relê o que já tinha sido lido onde havia resposta da equipe tratada como de morador. Só acrescenta retorno da equipe
+// em ocorrências que já existem e estão abertas: não cria ocorrência nem mexe nas resolvidas.
+export async function relerRespostas() {
+  if (rodando) return { ocupado: true };
+  rodando = true;
+  try {
+    const ex = await execContinua();
+    const cursor = (ex.resumo || {}).cursor || {};
+    const fora = await exClientes();
+    const tot = { respostas: 0, condominios: 0, falhas: 0, nomes: new Set() };
+    for (const c of await condominios()) {
+      if (!cursor[c.condo_key] || fora.some((k) => c.condo_key === k || c.condo_key.startsWith(k + ' '))) continue;
+      const msgs = await marcarEquipe((await q(`SELECT id, ts, author_jid, author_name, from_me, text, quoted_id FROM messages WHERE chat_jid = ANY($1) AND ts > $2 AND ts < $3 AND LENGTH(COALESCE(text,'')) > 0 ORDER BY ts`,
+        [c.chats, INICIO, cursor[c.condo_key]])).rows);
+      const ini = msgs.findIndex((m) => m.da_equipe);
+      if (ini < 0) continue;
+      const abertas = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND condo_key = $2 AND COALESCE(necessidade, 'sim') <> 'nao' AND NOT (status = ANY($3)) ORDER BY id`, [ex.id, c.condo_key, FECHADOS])).rows;
+      if (!abertas.length) continue;
+      tot.condominios++;
+      const linha = (m) => `[${m.id}] ${fmtC(m.ts)} ${rotulo(m)}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`;
+      for (let i = ini; i < msgs.length; i += LOTE) {
+        const lote = msgs.slice(i, i + LOTE);
+        const alvo = new Set(lote.filter((m) => m.da_equipe).map((m) => String(m.id)));
+        if (!alvo.size) continue;
+        const entrada = `Condomínio: ${c.nome}.\n\nOCORRÊNCIAS ABERTAS:\n` + abertas.map((o) => `id=${o.id} [${STATUS[o.status] || o.status}] aberta ${fmtC(o.aberta_em)}: ${o.titulo}`).join('\n') +
+          `\n\nMENSAGENS NOVAS:\n${lote.map(linha).join('\n')}`;
+        let r = null;
+        try { r = await gerarJSON(INSTR_AUD + CRITERIOS, entrada, { tarefa: 'Apuração de pendências (contínua)', pensar: true }); } catch (e) { console.error('[apuração releitura]', c.nome, e.message); }
+        if (!r) { tot.falhas++; break; }
+        const ids = new Set(abertas.map((o) => String(o.id)));
+        const eventos = (r.eventos || []).filter((e) => e && alvo.has(String(e.msg_id)) && ids.has(String(e.oc)));
+        const tocadas = new Set(eventos.map((e) => String(e.oc)));
+        await gravarLote(ex.id, c, lote, abertas, { ocorrencias: [], eventos, estado: (r.estado || []).filter((x) => x && tocadas.has(String(x.oc))) });
+        tot.respostas += eventos.length;
+        for (const m of lote) if (alvo.has(String(m.id))) tot.nomes.add(String(m.author_name || 'sem nome').split(' ')[0]);
+      }
+    }
+    await q(`UPDATE aud_execucoes SET terminada = now() WHERE id = $1`, [ex.id]);
+    return { ...tot, nomes: [...tot.nomes] };
   } finally { rodando = false; }
 }
 

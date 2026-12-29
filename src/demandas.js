@@ -98,7 +98,7 @@ export function nomeEquipe(n) {
 // Mensagem da Alpha: número cadastrado da equipe OU nome/assinatura da Alpha (atendimento, operacional e outros
 // números que não estão cadastrados como equipe também respondem nos grupos).
 export function daAlpha(m) {
-  if (m.from_me) return true;
+  if (m.from_me || m.da_equipe) return true; // da_equipe: marcado pela apuração (número cadastrado)
   if (/\balpha\b/i.test(m.author_name || '')) return true;
   return /alpha\s*(administradora|condom[ií]nios)\W{0,6}$/i.test(String(m.text || '').trim().slice(-90));
 }
