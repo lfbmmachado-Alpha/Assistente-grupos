@@ -201,6 +201,17 @@ export async function registrar(nome, { dia = null, quando = new Date(), por = n
   await q(`UPDATE portao_manual SET obs = $2 WHERE chave = $1`, [chave, `Novo vídeo em ${ddmm(d)}${por ? ` (${por})` : ''}`]);
   return 'repetido';
 }
+// Baixa lançada à mão pelo gestor logo depois de um vídeo que ficou sem condomínio: se há UM só vídeo nessa situação (últimas 72 h),
+// é dele que o gestor está falando. A baixa leva o dia e o autor do vídeo, e o vídeo deixa de gerar aviso.
+export async function baixaPeloGestor(nome, dia = null) {
+  await tabelas();
+  const pend = dia ? [] : (await q(`SELECT * FROM portao_msgs WHERE video AND chave IS NULL AND ts > now() - interval '72 hours' ORDER BY ts`)).rows;
+  if (pend.length !== 1) return { resultado: await registrar(nome, { dia, por: null, origem: 'lançado pelo gestor' }), video: null };
+  const v = pend[0];
+  const resultado = await registrar(nome, { quando: v.ts, por: v.quem, origem: 'vídeo no grupo (condomínio informado pelo gestor)', msgId: v.id });
+  await q(`UPDATE portao_msgs SET chave = $2 WHERE id = $1`, [v.id, chaveDoNome(nome)]);
+  return { resultado, video: { quem: v.quem, quando: `${ddmm(diaBR(v.ts))} ${horaBR(v.ts)}` } };
+}
 export async function desfazer(nome) {
   await tabelas();
   return (await q(`DELETE FROM portao_manual WHERE chave = $1`, [chaveDoNome(nome)])).rowCount > 0;

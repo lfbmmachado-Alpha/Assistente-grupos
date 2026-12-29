@@ -649,9 +649,9 @@ A baixa é automática: vídeo no grupo dos vídeos, com o nome do condomínio n
             await PM.dispensar(it.nome);
             await reply(`⚪ *${it.nome}*: dispensado do vídeo (não será cobrado). Para voltar: !portao desfazer ${it.nome}`);
           } else {
-            const r = await PM.registrar(it.nome, { dia, por: null, origem: 'lançado pelo gestor' });
+            const { resultado: r, video } = await PM.baixaPeloGestor(it.nome, dia);
             const agora = (await PM.situacao()).lista.concat(fora).find((i) => i.chave === it.chave);
-            await reply(r === 'novo' ? `✅ *${it.nome}*: vídeo do portão no manual registrado em ${(dia || PM.diaBR()).split('-').reverse().join('/')}.`
+            await reply(r === 'novo' ? `✅ *${it.nome}*: vídeo do portão no manual registrado em ${(agora?.feito_em || dia || PM.diaBR()).split('-').reverse().join('/')}${video ? ` (vídeo de ${video.quem}, ${video.quando})` : ''}.`
               : `*${it.nome}* já tinha baixa${agora?.feito_em ? ` (${agora.feito_em.split('-').reverse().join('/')})` : ''}. Mantive a data. Para trocar: !portao desfazer ${it.nome} e lance de novo.`);
           }
           return true;
