@@ -108,8 +108,12 @@ PASSO 1 — ENTREGA FINAL: o que precisa existir para o morador não ter mais o 
     terceiros (advogado, construtora, concessionária) está resolvida quando a equipe informou o andamento ou encaminhou o que lhe cabia.
  d) "pontual": situação de momento que acaba sozinha (mudança em curso, portão ou porta aberta naquele momento, carro parado naquela hora, pessoa
     presa ou trancada, barulho daquele dia, falta de luz ou de água da concessionária, encomenda). Entrega final = a situação PASSOU: alguém
-    confirmou, OU já se passaram 2 dias ou mais sem ninguém voltar ao assunto, OU a equipe esteve no condomínio depois. Atenção: defeito que
-    continua existindo (portão que falha, vazamento, infiltração, lâmpada queimada, interfone mudo) NÃO é pontual: silêncio não conserta defeito.
+    confirmou, OU já se passaram 2 dias ou mais sem ninguém voltar ao assunto, OU a equipe esteve no condomínio depois.
+    Também é pontual o que SE DESFAZ SOZINHO quando o serviço termina, mesmo sem ninguém avisar no grupo: registro de água fechado para uma
+    manutenção, elevador ou portão desligado para manutenção, capa de proteção do elevador durante mudança. Passados 2 dias sem reclamação,
+    está resolvido: se a água continuasse fechada ou a capa no elevador, alguém teria reclamado.
+    Atenção: defeito que continua existindo (portão que falha, vazamento, infiltração, lâmpada queimada, interfone mudo) e item que ainda
+    precisa ser comprado, instalado ou consertado NÃO são pontuais: silêncio não conserta defeito nem instala nada.
  e) "fora_alcada": não cabe ao condomínio nem à administradora (problema interno de UMA unidade; equipamento individual do apartamento — no
     condomínio Renascença o portão de garagem é individual de cada apartamento; serviço público; vizinho ou comércio externo; assunto entre
     moradores). Use "sem_atuacao" (ou "resolvida" quando a equipe atuou e esclareceu).
@@ -169,6 +173,10 @@ EQUILÍBRIO — os dois erros são igualmente graves. Casos reais desta carteira
  - "Andamento da ação judicial e procuração": a equipe respondeu e encaminhou a procuração; o resto é com o advogado → resolvida (informação).
  - "Ajuda com o portão durante a mudança", dias atrás, e a equipe já esteve no prédio depois → resolvida (pontual).
  - "Portão da garagem aberto" naquele dia e ninguém voltou ao assunto → resolvida (pontual).
+ - "Manutenção numa unidade com fechamento do registro de água": a equipe avisou, fechou o registro e disse que voltaria para abrir; dias
+   depois ninguém reclamou de falta d'água → resolvida (pontual: resolve-se naturalmente, mesmo sem aviso no grupo).
+ - "Retirar a capa do elevador depois da mudança": o funcionário, no local, disse que retiraria; dias depois ninguém voltou ao assunto →
+   resolvida (pontual).
  - "Resistência do chuveiro queimando": só numa unidade, os demais dizem que nunca tiveram → sem_atuacao (interno da unidade).
  - "Encomenda esquecida" que a própria moradora disse ser assunto interno → sem_atuacao.
  - "Veneno para rato": resolvida só com a mensagem de que foi APLICADO; "estou na loja para comprar" é etapa → pendente.
@@ -342,7 +350,9 @@ export async function executar({ ex, tudo = false, ids = null } = {}) {
         // o trecho escolhido agora não serve, mas a leitura já tinha um trecho literal de resolução que serve: vale esse
         if (fraca && provaLeitura.has(o.id)) { const pl = provaLeitura.get(o.id); if (!provaFraca(pl.trecho, { tipo, daEquipe: pl.daEquipe, textoMsg: pl.texto })) { fraca = ''; prova = { quando: pl.quando, daEquipe: pl.daEquipe, texto: pl.texto }; trecho = limpo(pl.trecho, 160); } }
         const parecida = parecidaAbertaDepois(o, antes.itens);
-        if (ultCobr && !(resolucoes.get(o.id) || []).some((d) => d > ultCobr)) { dec = 'pendente'; falta = falta || 'Dar retorno ao morador que voltou a cobrar'; motivo = `Morador voltou a cobrar depois. ${motivo}`.trim(); }
+        // conta também a resolução pelo contexto que a leitura registrou (ela já desfaz essa leitura quando há reclamação depois)
+        const resolvs = [...(resolucoes.get(o.id) || []), ...(o.res_contexto_em ? [new Date(o.res_contexto_em)] : [])];
+        if (ultCobr && !resolvs.some((d) => d > ultCobr)) { dec = 'pendente'; falta = falta || 'Dar retorno ao morador que voltou a cobrar'; motivo = `Morador voltou a cobrar depois. ${motivo}`.trim(); }
         else if (!prova && semProvaPorTempo && idade < PONTUAL_PASSOU) { dec = 'pendente'; falta = falta || 'Confirmar se a situação já passou'; } // recente: reconfere amanhã
         else if (!prova && !semProvaPorTempo) { dec = 'duvida'; motivo = `Sem prova da entrega final nas mensagens. ${motivo}`.trim(); }
         else if (fraca) {

@@ -675,3 +675,19 @@ export async function calibrar1229c() {
   const depois = (await P.dados()).itens.filter((i) => ids.includes(i.id) && i.validar).length;
   await sendToSuggestionGroup(`🔎 *Apuração: ajuste fino da conferência.* Reconferi ${r.conferidas} ocorrência(s) que tinham ficado com "prova fraca" por causa de frases que a trava não reconhecia (ex.: "fiação reconectada"). Precisavam de validação: ${antes}; agora: ${depois}. Nenhum parabéns foi enviado.`);
 }
+
+// 29/12/2026 16:40: fecho da recalibragem. 1241 segue o exemplo dado pelo gestor ("pode ser fechado e reaberto sem aviso no grupo");
+// 1375 e 1299 são reconferidas com o critério do que se resolve naturalmente e com a correção da trava de cobrança.
+export async function calibrar1229d() {
+  const chave = 'calibrar_20261229d';
+  if (await getSetting(chave)) return;
+  if (!(await getSetting('calibrar_20261229c'))) return;
+  if (new Date() > new Date('2027-01-05T03:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  const ex = await P.execContinua();
+  await pool.query(`UPDATE aud_ocorrencias SET man_classe = 'Resolvida', man_nota = 'manutenção com registro fechado: resolve-se naturalmente, mesmo sem aviso no grupo (exemplo dado pelo gestor)', man_em = now() WHERE exec = $1 AND id = 1241 AND man_classe IS NULL`, [ex.id]);
+  const r = await P.recalibrar({ ids: [1375, 1299, 1241] });
+  if (r?.ocupado) { setTimeout(() => calibrar1229d().catch((e) => console.error('[calibrar d]', e.message)), 2 * 60 * 1000); return; }
+  await setSetting(chave, new Date().toISOString());
+}
