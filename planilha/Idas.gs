@@ -153,6 +153,7 @@ function atualizarIdas() {
   if (dados.pendencias) etapa('Pendências', () => escreverPendencias(ss, dados.pendencias));
   if (dados.atendimento) etapa('Atendimento', () => escreverAtendimento(ss, dados.atendimento));
   if (dados.apuracao) etapa('Apuração', () => escreverApuracao(ss, dados.apuracao));
+  if (dados.apuracao) etapa('Pauta Assembleia', () => escreverPauta(ss, dados.apuracao));
   etapa('Assembleia', () => {
     if (!ss.getSheetByName(ABA_ASSEMBLEIA)) criarAssembleia(ss);
     ss.getSheetByName(ABA_ASSEMBLEIA).getRange('H2').setValue('Atualizado em ' + quando);
@@ -1203,6 +1204,28 @@ function escreverAtendimento(ss, A) {
   titulo('Quem respondeu', 'pessoa da equipe que deu a 1ª resposta');
   tabela(['Pessoa', 'Respostas', '1ª resposta (média)'], A.porQuem.map((p) => [p.nome, p.respostas, h(p.tempoMedio)]));
   r.setFrozenRows(2);
+}
+
+// ---------------------------------------------------------------- aba Pauta Assembleia
+// Assuntos para analisar quando a assembleia do condomínio for agendada (mesmo que o chamado já esteja resolvido).
+function escreverPauta(ss, A) {
+  if (!A.pauta) return;
+  const r = ss.getSheetByName('Pauta Assembleia') || ss.insertSheet('Pauta Assembleia', 2);
+  const COLS = ['Condomínio', 'Carteira', 'Assunto para a assembleia', '#', 'Origem', 'Situação do chamado', 'Aberto em'];
+  if (r.getFilter()) r.getFilter().remove();
+  r.getRange(1, 1, r.getMaxRows(), r.getMaxColumns()).breakApart();
+  r.clear();
+  r.setHiddenGridlines(true);
+  [200, 100, 420, 60, 140, 210, 100].forEach((w, i) => r.setColumnWidth(i + 1, w));
+  r.getRange(1, 1, 1, COLS.length).merge().setValue('Pauta de assembleia').setFontFamily('Montserrat').setFontSize(16).setFontWeight('bold').setFontColor(BRANCO).setBackground(AZUL);
+  r.getRange(2, 1, 1, COLS.length).merge().setValue('Verificar a necessidade ao agendar a assembleia · para incluir: !apuracao corrigir <número> assembleia').setFontSize(9).setFontColor('#c9d3e6').setBackground(AZUL);
+  r.getRange(4, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL);
+  const l = A.pauta.map((x) => [x.condominio, x.carteira, x.assunto, x.id, x.origem, x.situacao, x.desde]);
+  if (l.length) {
+    r.getRange(5, 1, l.length, COLS.length).setNumberFormat('@').setValues(l.map((x) => x.map((v) => String(v == null ? '' : v))))
+      .setFontSize(10).setWrap(true).setVerticalAlignment('top').setBorder(null, null, true, null, null, true, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+    r.getRange(4, 1, l.length + 1, COLS.length).createFilter();
+  }
 }
 
 // ---------------------------------------------------------------- aba Apuração

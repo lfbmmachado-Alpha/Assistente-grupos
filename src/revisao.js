@@ -471,3 +471,28 @@ export async function apontamentos1229() {
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(`📝 *Apuração:* ${n} apontamento(s) aplicados${sumidos.length ? ` (não achei: ${sumidos.join(', ')})` : ''}. Coluna *Tipo*: chamado ou dúvida, administrativo ou operacional.`);
 }
+
+// 29/12/2026 11:41: 1297 e 1292 pendentes; 1291 resolvido e levado à pauta de assembleia; sugestões de pauta para o que já existe.
+export async function pauta1229() {
+  const chave = 'pauta_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  await apontamentos1229();
+  const d = await P.dados();
+  for (const id of [1297, 1292]) await pool.query(`UPDATE aud_ocorrencias SET man_classe = 'Providência pendente da Alpha', man_nota = 'ainda pendente', man_em = now() WHERE id = $1`, [id]);
+  await pool.query(`UPDATE aud_ocorrencias SET man_classe = 'Resolvida', man_nota = 'Carlos conversou; tema levado à pauta de assembleia', man_em = now(), man_assembleia = titulo WHERE id = $1`, [1291]);
+  const { gerarJSON } = await import('./gemini.js');
+  let n = 0;
+  for (let i = 0; i < d.itens.length; i += 60) {
+    const lote = d.itens.slice(i, i + 60);
+    const r = await gerarJSON('De cada ocorrência de condomínio abaixo, liste SOMENTE as que dependem de deliberação dos condôminos em assembleia (regra de convivência ou de uso de área comum, obra ou gasto extraordinário, taxa extra nova, convenção ou regimento, eleição). Na dúvida, não inclua. Responda só JSON: {"itens":[{"id":1,"assunto":"assunto em poucas palavras"}]}',
+      lote.map((x) => `id=${x.id}: ${x.problema}${x.falta ? ` · falta: ${x.falta}` : ''}`).join('\n'), { leve: true, tarefa: 'Apuração: pauta de assembleia' }).catch((e) => { console.error('[pauta]', e.message); return null; });
+    for (const x of r?.itens || []) {
+      if (!x?.assunto || !lote.some((y) => y.id === Number(x.id))) continue;
+      await pool.query(`UPDATE aud_ocorrencias SET assembleia = $2 WHERE id = $1`, [Number(x.id), String(x.assunto).slice(0, 200)]); n++;
+    }
+  }
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(`🏛️ *Apuração:* 1297 e 1292 mantidos pendentes; 1291 resolvido. Nova aba *Pauta Assembleia* (${n} sugestão(ões) da leitura para você conferir).`);
+}

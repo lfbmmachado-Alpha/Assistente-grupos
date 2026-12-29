@@ -54,11 +54,13 @@ LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulári
    Se o funcionário diz que vai tratar NO PRIVADO/particular, marque info_insuficiente = true e confianca "baixa": não é falha dele.
 5) Demanda bem conduzida, com notícias recentes, NÃO é falha por ainda não estar concluída.
 No JSON, cada item de "estado" passa a ter:
-{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":"","area":"operacional","pedido":"chamado"}
+{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":"","area":"operacional","pedido":"chamado","assembleia":""}
 6) ÁREA de cada ocorrência (informe sempre em "estado"):
    ${AREAS}
 7) PEDIDO (informe sempre em "estado"): "duvida" = pergunta ou pedido de informação/orientação; "chamado" = problema ou serviço que exige providência.
-8) CRITÉRIOS DO GESTOR:
+8) ASSEMBLEIA: se o assunto depende de deliberação dos condôminos em assembleia (regra de convivência ou de uso de área comum, obra ou gasto
+   extraordinário, taxa extra nova, mudança de convenção ou regimento, eleição), informe em "estado" assembleia = assunto em poucas palavras; senão "".
+9) CRITÉRIOS DO GESTOR:
    - Morador que só avisa algo ou pede compreensão (ex.: vai fazer mudança) não abre ocorrência; só há atendimento se ele pedir ajuda.
    - Situação pontual que já passou (mudança, portão aberto naquele momento) e depois houve visita da equipe ou nada mais foi dito: informe
      resolvida_pelo_contexto ou sem_atuacao, não deixe como atendimento necessário.
@@ -282,7 +284,8 @@ export async function dados() {
     return { id: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
       gravidade: (manual && o.man_gravidade) || o.gravidade || (o.urgencia === 'urgente' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
       ja_realizado: o.ja_realizado || '', falta: o.man_falta && c.classe !== 'Resolvida' ? o.man_falta : ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
-      area: nomeTipo(o.man_area || o.area, o.man_pedido || o.pedido), por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
+      area: nomeTipo(o.man_area || o.area, o.man_pedido || o.pedido),
+      pauta: o.man_assembleia === '-' ? '' : (o.man_assembleia || (c.classe === 'Sem necessidade de atuação' ? '' : o.assembleia) || ''), pauta_origem: o.man_assembleia ? 'Gestor' : 'Sugestão da leitura', por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
       aberta_em: o.aberta_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
       justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || '')),
       confianca: manual ? 'alta' : (o.confianca || 'media'), validar: manual ? '' : (o.validar || ''), corrigida: !!manual,
@@ -436,7 +439,9 @@ export async function planilhaApuracao() {
   // organizada por carteira (vistoriador) e, dentro de cada uma, o que precisa de ação primeiro
   const cart = (i) => (i.carteira === 'Sem responsável' ? 'zzz' : normalize(i.carteira));
   let diag = {}; try { diag = JSON.parse(await getSetting('apuracao_diag', '{}')); } catch {}
-  return { desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
+  const pauta = d.itens.filter((i) => i.pauta).sort((a, b) => a.condominio.localeCompare(b.condominio) || a.id - b.id)
+    .map((i) => ({ condominio: i.condominio, carteira: i.carteira, assunto: i.pauta, id: i.id, origem: i.pauta_origem, situacao: i.classe, desde: dmh(i.aberta_em) }));
+  return { pauta, desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
     itens: d.itens.slice().sort((a, b) => cart(a).localeCompare(cart(b)) || (ordem(a) - ordem(b))).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
       prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
       feito: i.ja_realizado, falta: i.falta, area: i.area, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
@@ -447,7 +452,7 @@ export async function planilhaApuracao() {
 const MAPA = [[/^(sem atuacao|sem necessidade|nao e demanda|nao e da gestao|descartar|improcedente)/, 'Sem necessidade de atuação'], [/^(resolvid[ao]|concluid[ao]|resolveu)/, 'Resolvida'],
   [/^(atendimento necessario|sem atendimento|atender)/, 'Atendimento necessário'], [/^(providencia|pendente da alpha|pendente)/, 'Providência pendente da Alpha'],
   [/^(retorno|retorno pendente|dar retorno)/, 'Retorno pendente ao morador'], [/^(andamento|em execucao|regular|execucao regular)/, 'Em execução regular'],
-  [/^(terceiros?|aguardando terceiros?)/, 'Aguardando terceiros'], [/^(aprovacao|aguardando aprovacao|assembleia)/, 'Aguardando aprovação'], [/^(insuficiente|informacoes insuficientes|sem informacao)/, 'Informações insuficientes']];
+  [/^(terceiros?|aguardando terceiros?)/, 'Aguardando terceiros'], [/^(aprovacao|aguardando aprovacao)/, 'Aguardando aprovação'], [/^(insuficiente|informacoes insuficientes|sem informacao)/, 'Informações insuficientes']];
 export async function corrigir(id, texto) {
   const ex = await execContinua(false);
   if (!ex) return { erro: 'A apuração ainda não começou.' };
@@ -455,8 +460,17 @@ export async function corrigir(id, texto) {
   if (!o) return { erro: `Não achei a ocorrência ${id} na apuração (use o número da coluna # da aba Apuração).` };
   let t = normalize(texto || '').trim();
   if (/^(desfazer|voltar|cancelar correcao)/.test(t)) {
-    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL, man_area = NULL, man_pedido = NULL, man_falta = NULL WHERE id = $1`, [o.id]);
+    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL, man_area = NULL, man_pedido = NULL, man_falta = NULL, man_assembleia = NULL WHERE id = $1`, [o.id]);
     return { o, desfeito: true };
+  }
+  if (/^(fora d[ae] |tirar d[ae] |sem )(pauta|assembleia)/.test(t)) {
+    await q(`UPDATE aud_ocorrencias SET man_assembleia = '-' WHERE id = $1`, [o.id]);
+    return { o, area: 'fora da pauta de assembleia' };
+  }
+  if (/^(pauta|assembleia)\b/.test(t)) {
+    const assunto = String(texto).trim().replace(/^\S+[\s:,.;-]*/, '').slice(0, 200) || o.titulo;
+    await q(`UPDATE aud_ocorrencias SET man_assembleia = $2 WHERE id = $1`, [o.id, assunto]);
+    return { o, area: 'na pauta de assembleia' };
   }
   const pm = t.match(/^(duvida|chamado)\b/);
   if (pm) {
