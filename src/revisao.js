@@ -638,3 +638,20 @@ export async function calibrar1229() {
   await sendToSuggestionGroup(`🔎 *Apuração: conferência da resolução*\nAgora um chamado só fica como resolvido com prova da *entrega final* (comprar, orçar, agendar ou prometer não resolve), e não fica aberto quando a equipe já entregou.\n\n${resumoTexto(r, { max: 25 })}\n` +
     `Os parabéns destas mudanças *não* foram enviados aos vistoriadores.\nPara corrigir alguma: *!apuracao corrigir <número> resolvida* (ou *pendente*). Para conferir uma de novo: *!apuracao conferir <número>*.`);
 }
+
+// 29/12/2026 16:10: 2ª passada da conferência. A 1ª aceitou promessa como prova ("vou repassar", "vou entrar em contato", "está agendada").
+// Agora a prova precisa falar de coisa FEITA; e cobrança só derruba a resolução se ninguém resolveu depois dela.
+export async function calibrar1229b() {
+  const chave = 'calibrar_20261229b';
+  if (await getSetting(chave)) return;
+  if (!(await getSetting('calibrar_20261229'))) return; // a 1ª passada ainda não terminou: ela mesma já usa as travas novas
+  if (new Date() > new Date('2027-01-05T03:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const r = await P.recalibrar();
+  if (r?.ocupado) { setTimeout(() => calibrar1229b().catch((e) => console.error('[calibrar b]', e.message)), 2 * 60 * 1000); return; }
+  if (!r.conferidas && r.falhas) { setTimeout(() => calibrar1229b().catch((e) => console.error('[calibrar b]', e.message)), 5 * 60 * 1000); return; }
+  await setSetting(chave, new Date().toISOString());
+  const { resumoTexto } = await import('./conferencia.js');
+  await sendToSuggestionGroup(`🔎 *Apuração: conferência, 2ª passada (mais rigorosa)*\nA 1ª passada aceitou promessa como prova ("vou repassar", "vou entrar em contato"). Corrigido: a prova precisa falar de coisa *feita*. O que mudou em relação à 1ª:\n\n${resumoTexto(r, { max: 25 })}\n` +
+    `Os parabéns destas mudanças *não* foram enviados aos vistoriadores.\nPara corrigir alguma: *!apuracao corrigir <número> resolvida* (ou *pendente*).`);
+}
