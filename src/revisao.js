@@ -402,3 +402,14 @@ export async function apuracaoResposta1229() {
   await sendToSuggestionGroup('✅ *Apuração:* resposta da equipe agora entra na leitura sem esperar.\n' +
     `Leitura feita: ${r.mensagens} mensagem(ns) nova(s) em ${r.condominios} condomínio(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}.`);
 }
+
+// 29/12/2026: coluna Área (administrativo × operacional) — preenche o que já existia.
+export async function areas1229() {
+  const chave = 'apuracao_areas_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const r = await P.classificarAreas();
+  if (r.faltavam && !r.feitas) return; // IA fora do ar: a próxima leitura tenta de novo
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(`🗂️ *Apuração:* coluna *Área* criada (Administrativo ou Operacional). ${r.feitas} de ${r.faltavam} ocorrência(s) classificadas.\nPara trocar: *!apuracao corrigir <número> administrativo* (ou operacional).`);
+}

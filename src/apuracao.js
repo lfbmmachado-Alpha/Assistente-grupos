@@ -22,6 +22,11 @@ const dmh = (d) => { if (!d) return ''; const x = br(d); return `${p2(x.getUTCDa
 export const INICIO = new Date(Date.UTC(2026, 11, 21) + OFFSET); // 21/12/2026 00:00 de Brasília
 
 // critérios de leitura validados com a diretoria (casos 563, 569 e 534) — somados à instrução da auditoria, sem tocar na Ana
+const AREAS = `administrativo = resolve-se no escritório: boletos, taxas, rateios, cobranças e financeiro, 2ª via, acesso a aplicativo ou site,
+   senha e cadastro (inclusive ORIENTAR o condômino), documentos, prestação de contas, contratos, seguro, assembleia, atas, convenção e regimento.
+   operacional = depende do prédio ou de quem vai até ele: portão, interfone, elevador, água, luz, vazamento, limpeza, jardinagem, obras,
+   manutenção, prestadores no local, vistoria e leitura. Decida por QUEM PRECISA AGIR AGORA.`;
+
 const CRITERIOS = `
 
 LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulário. Além das MENSAGENS NOVAS você recebe o CONTEXTO ANTERIOR
@@ -49,7 +54,9 @@ LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulári
    Se o funcionário diz que vai tratar NO PRIVADO/particular, marque info_insuficiente = true e confianca "baixa": não é falha dele.
 5) Demanda bem conduzida, com notícias recentes, NÃO é falha por ainda não estar concluída.
 No JSON, cada item de "estado" passa a ter:
-{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":""}`;
+{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":"","area":"operacional"}
+6) ÁREA de cada ocorrência (informe sempre em "estado"):
+   ${AREAS}`;
 
 const LOTE = 100;
 // Quem é da equipe mesmo sem assinar "Alpha": número cadastrado (!aqui, EQUIPE_NUMEROS, vistoriadores, equipe aprendida) ou a Cherubina.
@@ -132,6 +139,7 @@ export async function atualizar() {
         await new Promise((ok) => setTimeout(ok, 400));
       }
     }
+    await classificarAreas(ex.id);
     await q(`UPDATE aud_execucoes SET terminada = now() WHERE id = $1`, [ex.id]);
     return tot;
   } finally { rodando = false; }
@@ -177,6 +185,33 @@ export async function relerRespostas() {
     await q(`UPDATE aud_execucoes SET terminada = now() WHERE id = $1`, [ex.id]);
     return { ...tot, nomes: [...tot.nomes] };
   } finally { rodando = false; }
+}
+
+// preenche a área (administrativo ou operacional) das ocorrências que ainda não têm
+export async function classificarAreas(execId) {
+  const id = execId || (await execContinua()).id;
+  const faltam = (await q(`SELECT id, titulo, proxima_acao, justificativa FROM aud_ocorrencias WHERE exec = $1 AND area IS NULL ORDER BY id`, [id])).rows;
+  let feitas = 0;
+  for (let i = 0; i < faltam.length; i += 40) {
+    const lote = faltam.slice(i, i + 40);
+    let r = null;
+    try {
+      r = await gerarJSON(`Classifique a ÁREA responsável por cada ocorrência de uma administradora de condomínios.\n${AREAS}\nResponda só JSON: {"itens":[{"id":1,"area":"administrativo"}]}`,
+        lote.map((o) => `id=${o.id}: ${o.titulo}${o.proxima_acao ? ` · falta: ${o.proxima_acao}` : ''}${o.justificativa ? ` · ${o.justificativa}` : ''}`).join('\n'), { leve: true, tarefa: 'Apuração: área responsável' });
+    } catch (e) { console.error('[apuração área]', e.message); }
+    for (const x of r?.itens || []) {
+      if (!['administrativo', 'operacional'].includes(x?.area) || !lote.some((o) => o.id === Number(x.id))) continue;
+      await q(`UPDATE aud_ocorrencias SET area = $2 WHERE id = $1`, [Number(x.id), x.area]); feitas++;
+    }
+  }
+  return { faltavam: faltam.length, feitas };
+}
+const nomeArea = (a) => (a === 'administrativo' ? 'Administrativo' : a === 'operacional' ? 'Operacional' : '');
+// no administrativo a ação não é do vistoriador da carteira; se alguém de fora da carteira já assumiu, o nome aparece junto
+function quemAge(o) {
+  const quem = o.acao_de || o.responsavel || 'Sem responsável';
+  if ((o.man_area || o.area) !== 'administrativo') return quem;
+  return !o.acao_de || o.acao_de === o.responsavel || /^(Equipe|Sem responsável)/.test(o.acao_de) ? 'Administrativo' : `Administrativo (${o.acao_de})`;
 }
 
 // ---------- classificação gerencial (calculada dos eventos; a IA não escolhe) ----------
@@ -233,7 +268,7 @@ export async function dados() {
     return { id: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
       gravidade: (manual && o.man_gravidade) || o.gravidade || (o.urgencia === 'urgente' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
       ja_realizado: o.ja_realizado || '', falta: ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
-      por_quem: o.acao_de || o.responsavel || 'Sem responsável', retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
+      area: nomeArea(o.man_area || o.area), por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
       aberta_em: o.aberta_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
       justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || '')),
       confianca: manual ? 'alta' : (o.confianca || 'media'), validar: manual ? '' : (o.validar || ''), corrigida: !!manual,
@@ -269,7 +304,7 @@ export async function pagina() {
     <div class="t"><span class="tag" style="background:${COR[i.classe]}">${h(i.classe)}</span>${i.negligenciada ? '<span class="tag r">sem acompanhamento</span>' : i.atraso ? '<span class="tag a">em atraso</span>' : ''}${i.gravidade === 'alta' ? '<span class="tag g">gravidade alta</span>' : ''}${i.validar || i.confianca === 'baixa' ? '<span class="tag v">validar</span>' : ''}</div>
     <div class="p"><b>${h(i.condominio)}</b> · ${h(i.problema)} <span class="m">#${i.id}</span></div>
     ${i.falta ? `<div class="l"><b>Falta:</b> ${h(i.falta)}</div>` : ''}
-    <div class="l"><b>Por quem:</b> ${h(i.por_quem)} · <b>carteira:</b> ${h(i.carteira)} · <b>desde:</b> ${h(dmh(i.desde))} (${i.dias_uteis_parado} dia(s) útil(eis))</div>
+    <div class="l"><b>Área:</b> ${h(i.area)} · <b>Por quem:</b> ${h(i.por_quem)} · <b>carteira:</b> ${h(i.carteira)} · <b>desde:</b> ${h(dmh(i.desde))} (${i.dias_uteis_parado} dia(s) útil(eis))</div>
     ${i.ja_realizado ? `<div class="l"><b>Já feito:</b> ${h(i.ja_realizado)}</div>` : ''}
     ${i.justificativa ? `<div class="l m">${h(i.justificativa)}</div>` : ''}
     ${i.ultima ? `<div class="l m">Última mensagem: ${h(i.ultima)}</div>` : ''}
@@ -319,7 +354,7 @@ export async function planilha() {
   if (!d) return null;
   const wb = XLSX.utils.book_new();
   const lin = (i) => ({ id_ocorrencia: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classificacao: i.classe, em_atraso: i.atraso ? 'sim' : 'não', sem_acompanhamento: i.negligenciada ? 'sim' : 'não',
-    gravidade: i.gravidade, ja_realizado: i.ja_realizado, providencia_pendente: i.falta, responsavel_proxima_acao: i.por_quem, retorno_ao_morador: i.retorno_morador ? 'sim' : 'não', aberta_em: iso(i.aberta_em),
+    gravidade: i.gravidade, ja_realizado: i.ja_realizado, providencia_pendente: i.falta, area: i.area, responsavel_proxima_acao: i.por_quem, retorno_ao_morador: i.retorno_morador ? 'sim' : 'não', aberta_em: iso(i.aberta_em),
     parada_desde: iso(i.desde), dias_uteis_parado: i.dias_uteis_parado, moradores: i.reclamantes, cobrancas: i.cobrancas, justificativa: i.justificativa, evidencias: i.evidencias, ultima_mensagem: i.ultima,
     confianca: i.confianca, validar: i.validar, situacao_dos_eventos: i.status, resolvida_em: iso(i.resolvida_em), resolvido_por: i.resolvido_por });
   const js = (n, l) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.length ? l.map(lin) : [{ aviso: 'sem dados' }]), n);
@@ -368,7 +403,7 @@ export async function planilhaApuracao() {
   return { desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
     itens: d.itens.slice().sort((a, b) => cart(a).localeCompare(cart(b)) || (ordem(a) - ordem(b))).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
       prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
-      feito: i.ja_realizado, falta: i.falta, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
+      feito: i.ja_realizado, falta: i.falta, area: i.area, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
       confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa })) };
 }
 
@@ -384,8 +419,14 @@ export async function corrigir(id, texto) {
   if (!o) return { erro: `Não achei a ocorrência ${id} na apuração (use o número da coluna # da aba Apuração).` };
   let t = normalize(texto || '').trim();
   if (/^(desfazer|voltar|cancelar correcao)/.test(t)) {
-    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL WHERE id = $1`, [o.id]);
+    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL, man_area = NULL WHERE id = $1`, [o.id]);
     return { o, desfeito: true };
+  }
+  const am = t.match(/^(area\s+)?(administrativ[oa]|operacional)\b/);
+  if (am) {
+    const area = am[2] === 'operacional' ? 'operacional' : 'administrativo';
+    await q(`UPDATE aud_ocorrencias SET man_area = $2 WHERE id = $1`, [o.id, area]);
+    return { o, area: nomeArea(area) };
   }
   let classe = null, grav = null;
   const g = t.match(/gravidade\s+(alta|media|baixa)/);
