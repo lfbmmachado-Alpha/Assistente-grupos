@@ -1,3 +1,4 @@
+import { AUTOMATICA, daIA } from './auditoria.js';
 import { config } from './config.js';
 import {
   getSetting, setSetting, getChat, upsertChat, saveMessage, linkContact, contactCondo,
@@ -270,6 +271,16 @@ function cancelarAnalise(chatJid, cancelar) {
   if (atual) { clearTimeout(atual.timer); pendentesPorChat.delete(chatJid); }
 }
 
+// Pedido do Luiz (29/12/2026): se um colaborador da Alpha está conversando no grupo, a IA não cria resposta "para não ficar no vácuo".
+// "Conversando" = mensagem de gente da equipe (não da IA nem aviso automático) nos últimos N minutos antes da mensagem analisada.
+export function equipeConversando(msgs, refTs, minutos) {
+  if (!(minutos > 0)) return false;
+  return msgs.some((m) => {
+    const t = new Date(m.ts).getTime();
+    return m.from_me && !daIA(m) && !AUTOMATICA.test(m.text || '') && t <= refTs && refTs - t <= minutos * 60000;
+  });
+}
+
 export async function executarAnalise(chat, msgs) {
   const ids = new Set(msgs.map((m) => m.id));
   const todas = await recentMessages(chat.jid, config.contextMessages + msgs.length);
@@ -316,6 +327,13 @@ export async function executarAnalise(chat, msgs) {
       if (c.enviado) console.log(`[direto] "${chat.name}" → retorno de cortesia enviado`);
     } catch (e) { console.error('[direto] cortesia', e.message); }
     return;
+  }
+
+  // colaborador da Alpha conduzindo a conversa: mantém o aviso, mas sem sugestão nem resposta da IA
+  if (equipeConversando(todas, ultimaTs, Number(await getSetting('conversa_equipe_min', '60')))) {
+    a.sugestao = '';
+    a.nota_interna = `👤 Colaborador da Alpha já está conversando no grupo: não criei resposta.${a.nota_interna ? ` ${a.nota_interna}` : ''}`;
+    console.log(`[análise] "${chat.name}" → equipe conversando, sem resposta sugerida`);
   }
 
   // Segunda leitura, só para o que precisa de resposta: tenta RESOLVER (dossiê do condomínio, casos parecidos, correções da equipe)
