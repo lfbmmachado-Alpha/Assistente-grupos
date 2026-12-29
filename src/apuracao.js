@@ -100,7 +100,8 @@ export async function atualizar() {
       await marcarEquipe(msgs);
       // Conversa ainda acontecendo: não classifica pela metade. Se a última mensagem do grupo tem menos de N minutos (padrão 20),
       // a rajada em curso fica para a próxima leitura, quando o desfecho ("era o meu controle", "já resolveu") já estará na conversa.
-      if (msgs.length && Date.now() - new Date(msgs[msgs.length - 1].ts).getTime() < espera) {
+      // A espera vale só quando a última mensagem é de morador: resposta da equipe entra na hora.
+      if (msgs.length && !daAlpha(msgs[msgs.length - 1]) && Date.now() - new Date(msgs[msgs.length - 1].ts).getTime() < espera) {
         let corte = 0;
         for (let i = msgs.length - 1; i > 0; i--) if (new Date(msgs[i].ts) - new Date(msgs[i - 1].ts) >= espera) { corte = i; break; }
         tot.em_espera = (tot.em_espera || 0) + (msgs.length - corte);

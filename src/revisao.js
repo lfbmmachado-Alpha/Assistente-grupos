@@ -389,3 +389,16 @@ export async function releituraEquipe1229() {
     `Releitura: ${r.respostas} retorno(s) registrado(s), ${r.condominios} condomínio(s) revisto(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}.` +
     (r.nomes.length ? `\nQuem foi reconhecido agora: ${r.nomes.join(', ')}. Se algum não for da equipe, me avise.` : ''));
 }
+
+// 29/12/2026: leitura avulsa depois de a resposta da equipe deixar de esperar os 20 minutos (chamado 1544).
+export async function apuracaoResposta1229() {
+  const chave = 'apuracao_resposta_20261229';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2026-12-29T23:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const r = await P.atualizar();
+  if (r?.ocupado) { setTimeout(() => apuracaoResposta1229().catch((e) => console.error('[leitura resposta]', e.message)), 2 * 60 * 1000); return; }
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup('✅ *Apuração:* resposta da equipe agora entra na leitura sem esperar.\n' +
+    `Leitura feita: ${r.mensagens} mensagem(ns) nova(s) em ${r.condominios} condomínio(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}.`);
+}
