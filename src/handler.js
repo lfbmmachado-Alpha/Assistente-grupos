@@ -50,6 +50,11 @@ async function processar(d) {
   // Mensagem editada: só interessa no grupo de controle de leituras (a lista costuma ser editada
   // para incluir a data da leitura). Nos condomínios a edição não gera sugestão nem ida de novo.
   if (msg.editado) {
+    // grupo Portão Manual: legenda do vídeo editada para incluir o nome do condomínio
+    if (msg.isGroup && msg.chatJid === (await getSetting('portao_grupo'))) {
+      await import('./portao.js').then((P) => P.tratarEdicao(msg)).catch((e) => console.error('[portão]', e.message));
+      return;
+    }
     if (!msg.fromMe && msg.chatJid === (await getSetting('leituras_grupo_controle'))) {
       if (/\d{1,2}[\/.-]\d{1,2}/.test(msg.text)) await setSetting('leituras_ultima_lista', msg.text).catch(() => {});
       const r = await registrarLista(msg.text).catch((e) => { console.error('[leituras]', e.message); return null; });
@@ -124,6 +129,19 @@ async function processar(d) {
 
   const chat = await garantirChat(msg);
   if (!chat) return;
+
+  // Grupo interno "Portão Manual": vídeo de como colocar o portão no manual → baixa no controle. A IA só lê esse grupo
+  // (não é condomínio: não gera sugestão, ida nem pendência, e nada é respondido nele).
+  if (msg.isGroup) {
+    let P = null, ehPortao = false;
+    try { P = await import('./portao.js'); ehPortao = await P.ehGrupoPortao(msg.chatJid, chat); }
+    catch (e) { console.error('[portão]', e.message); } // falha aqui nunca pode parar a leitura dos outros grupos
+    if (ehPortao) {
+      const r = await P.tratarMensagemGrupo(msg).catch((e) => { console.error('[portão]', e.message); return null; });
+      console.log(`[recebida] interno "${chat.name || msg.chatJid}" (portão manual) → ${r?.tipo || 'erro'}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
+      return;
+    }
+  }
 
   // Grupo de controle de leituras: lê a lista de leituras feitas (não é condomínio, não gera sugestão)
   if (msg.chatJid === (await getSetting('leituras_grupo_controle'))) {

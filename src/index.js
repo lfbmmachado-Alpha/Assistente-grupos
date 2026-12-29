@@ -9,7 +9,7 @@ import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js
 import { initSugestoes } from './sugestoes.js';
 import { rodarAnaliseSemanal } from './atendimento.js';
 import { rodarDiario } from './diario.js';
-import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, limpeza1212, limpeza1214, trocarResponsaveis1209, reverVacuo1209, quadro1218, quadro1218b, reenviarCobranca1218, reenviarSemana1226, quadro1229, apuracao2h1229, releituraEquipe1229, apuracaoResposta1229, areas1229, leituraPedida1229, apontamentos1229, pauta1229, ametista1229, ajuste1229, ajuste1213, calibrar1229, calibrar1229b, calibrar1229c, calibrar1229d, portador1220 } from './revisao.js';
+import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, limpeza1212, limpeza1214, trocarResponsaveis1209, reverVacuo1209, quadro1218, quadro1218b, reenviarCobranca1218, reenviarSemana1226, quadro1229, apuracao2h1229, releituraEquipe1229, apuracaoResposta1229, areas1229, leituraPedida1229, apontamentos1229, pauta1229, ametista1229, ajuste1229, ajuste1213, calibrar1229, calibrar1229b, calibrar1229c, calibrar1229d, portao1229, portador1220 } from './revisao.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -61,7 +61,8 @@ app.get('/api/idas/:token', async (req, res) => {
     const { planilhaAtendimento } = await import('./atendimento.js');
     const atendimento = await planilhaAtendimento(30).catch((e) => { console.error('[planilha] atendimento', e.message); return null; });
     const apuracao = await import('./apuracao.js').then((P) => P.planilhaApuracao()).catch((e) => { console.error('[planilha] apuração', e.message); return null; });
-    res.json({ atualizado: new Date().toISOString(), idas: await planilhaIdas(), leituras: await planilhaLeituras().catch(() => null), painel, pendencias, atendimento, apuracao });
+    const portao = await import('./portao.js').then((P) => P.planilhaPortao()).catch((e) => { console.error('[planilha] portão', e.message); return null; });
+    res.json({ atualizado: new Date().toISOString(), idas: await planilhaIdas(), leituras: await planilhaLeituras().catch(() => null), painel, pendencias, atendimento, apuracao, portao });
   } catch (e) { res.status(500).json({ erro: e.message }); }
 });
 
@@ -133,6 +134,8 @@ setInterval(() => rodarDiario().catch((e) => console.error('[diário]', e.messag
 // apuração contínua de pendências (ambiente separado): horários fixos + resumo das 18h no grupo de sugestões
 setInterval(() => import('./apuracao.js').then((P) => P.rodarApuracao()).catch((e) => console.error('[apuração]', e.message)), 60 * 1000);
 setInterval(() => rodarAnaliseSemanal().catch((e) => console.error('[atendimento]', e.message)), 60 * 1000);
+// portão manual: vídeo que ficou sem o nome do condomínio → aviso no grupo de sugestões
+setInterval(() => import('./portao.js').then((P) => P.varrerPortao()).catch((e) => console.error('[portão]', e.message)), 60 * 1000);
 
 // revisão pontual das vistorias desta semana (uma vez, 3 min depois de subir)
 setTimeout(() => revisaoPontual().catch((e) => console.error('[revisão]', e.message)), 3 * 60 * 1000);
@@ -163,6 +166,7 @@ setTimeout(() => apuracao2h1229().catch((e) => console.error('[apuração 2h]', 
   setTimeout(() => calibrar1229b().catch((e) => console.error('[calibrar b]', e.message)), 45 * 1000);
   setTimeout(() => calibrar1229c().catch((e) => console.error('[calibrar c]', e.message)), 50 * 1000);
   setTimeout(() => calibrar1229d().catch((e) => console.error('[calibrar d]', e.message)), 55 * 1000);
+  setTimeout(() => portao1229().catch((e) => console.error('[portão 1229]', e.message)), 35 * 1000);
 setTimeout(() => trocarResponsaveis1209().catch((e) => console.error('[quadro]', e.message)), 100 * 1000);
 setTimeout(() => reverVacuo1209().catch((e) => console.error('[vácuo]', e.message)), 4 * 60 * 1000);
 

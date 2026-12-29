@@ -64,6 +64,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !pendencias — fichas de pendências por responsável (!pendencias ajuda)
 !atendimento [dias] — análise de respostas da equipe nos grupos (vácuo, tempo de resposta, por responsável)
 !diario ver manha|tarde [Nome] — mostra as mensagens diárias de vistoria (enviar: !diario enviar tarde Nome)
+!portao — controle do vídeo "portão no manual" (!portao ajuda para os comandos)
 !enviar leituras Nathan [próxima semana|semana|hoje] — manda o alerta de leituras no grupo do responsável
 !vistorias reler — relê as mensagens da semana (visita que não apareceu)
 !vistorias diagnostico Nome — mostra por que um condomínio está sem vistoria
@@ -578,6 +579,86 @@ export async function handleCommand(msg, suggestionGroup) {
       if (!['teste', 'producao'].includes(m)) { await reply(`Modo atual: *${await getMode()}*. Use !modo teste ou !modo producao.`); return true; }
       await setSetting('mode', m);
       await reply(m === 'teste' ? '🧪 Modo teste: só os condomínios da lista.' : '🚀 Modo produção: todos os condomínios (exceto os ignorados).');
+      return true;
+    }
+
+    case 'portao':
+    case 'portoes':
+    case 'portaomanual': {
+      // !portao — controle do vídeo "portão no manual" por condomínio (baixa pelo vídeo no grupo Portão Manual; cobrança na chegada do vistoriador)
+      const PM = await import('./portao.js');
+      const sub = normalize(args[0] || '');
+      const linha1 = texto.split('\n')[0];
+      const AJUDA_PORTAO = `🎥 *Vídeo do portão no manual — comandos*
+!portao — situação por vistoriador (quem tem e quem falta)
+!portao feito Nome [dd/mm] — dá baixa à mão (sem data = hoje)
+!portao desfazer Nome — tira a baixa
+!portao dispensar Nome — condomínio sem portão automático (não cobra)
+!portao alerta desligar|ligar — cobrança na chegada do vistoriador
+!portao retorno desligar|ligar — confirmação da baixa e pedido do nome no grupo do vistoriador
+!portao grupo = Nome do grupo — grupo onde os vídeos são enviados
+
+A baixa é automática: vídeo no grupo dos vídeos, com o nome do condomínio na legenda.`;
+      try {
+        if (sub === 'ajuda' || sub === 'comandos') { await reply(AJUDA_PORTAO); return true; }
+        if (sub === 'alerta' || sub === 'cobranca') {
+          const liga = !/^deslig/.test(normalize(args[1] || ''));
+          await setSetting('portao_alerta', liga ? 'sim' : 'nao');
+          await reply(liga ? '🎥 Cobrança do vídeo do portão na chegada do vistoriador: *ligada*.' : '🎥 Cobrança do vídeo do portão na chegada do vistoriador: *desligada*. O controle e a baixa pelo grupo continuam.');
+          return true;
+        }
+        if (sub === 'retorno' || sub === 'confirmar' || sub === 'confirmacao') {
+          const liga = !/^deslig/.test(normalize(args[1] || ''));
+          await setSetting('portao_retorno', liga ? 'sim' : 'nao');
+          await reply(liga ? '🎥 Retorno ao vistoriador (confirmação da baixa e pedido do nome do condomínio, no grupo dele): *ligado*.' : '🎥 Retorno ao vistoriador: *desligado*. A baixa continua; vídeo sem nome de condomínio passa a ser avisado só aqui.');
+          return true;
+        }
+        if (sub === 'grupo') {
+          const nome = linha1.split('=')[1]?.trim();
+          if (!nome) { const g = await PM.grupoPortao(); await reply(g ? `🎥 Grupo dos vídeos: *${g.nome}*. Para trocar: !portao grupo = Nome do grupo` : 'Use: !portao grupo = Nome do grupo'); return true; }
+          const r = await PM.localizarGrupo(nome);
+          await reply(r.grupo ? `✅ *${r.grupo.name}* é o grupo dos vídeos do portão no manual. A IA só lê o grupo (não escreve nele).`
+            : r.candidatos.length ? `Achei mais de um grupo com esse nome: ${r.candidatos.join(' · ')}. Mande o nome completo.` : `Não achei o grupo "${nome}". Confira se a IA está no grupo e o nome exato.`);
+          return true;
+        }
+        if (['feito', 'feita', 'baixa', 'desfazer', 'dispensar', 'dispensado'].includes(sub)) {
+          let alvo = linha1.replace(/^\S+\s+\S+\s*/, '');
+          let dia = null;
+          const m = alvo.match(/\b(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?\s*$/);
+          if (m) {
+            alvo = alvo.slice(0, m.index).trim();
+            const hoje = PM.diaBR();
+            let ano = m[3] ? Number(m[3].length === 2 ? `20${m[3]}` : m[3]) : Number(hoje.slice(0, 4));
+            dia = `${ano}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`;
+            if (!m[3] && dia > hoje && Number(m[2]) >= 10 && Number(hoje.slice(5, 7)) <= 3) dia = `${ano - 1}${dia.slice(4)}`; // "28/12" dito em janeiro é do ano passado
+            if (Number.isNaN(new Date(`${dia}T12:00:00Z`).getTime()) || dia > hoje) { await reply('Data inválida. Use dd/mm (não pode ser data futura).'); return true; }
+          }
+          if (!alvo.trim()) { await reply(`Use: !portao ${sub} Nome do condomínio`); return true; }
+          const { lista, fora } = await PM.situacao();
+          const achados = PM.acharNoTexto(alvo, [...lista, ...fora]);
+          if (achados.length !== 1) {
+            const tk = normalize(alvo).split(' ').filter((t) => t.length >= 3);
+            const parecidos = achados.length ? achados : [...lista, ...fora].filter((i) => tk.some((t) => normalize(i.nome).split(' ').includes(t)));
+            await reply(parecidos.length ? `"${alvo}" serve para mais de um: ${parecidos.map((i) => i.nome).join(', ')}. Mande o nome completo.` : `Não achei "${alvo}" no quadro de vistorias. Veja os nomes em *!portao*.`);
+            return true;
+          }
+          const it = achados[0];
+          if (sub === 'desfazer') {
+            await reply((await PM.desfazer(it.nome)) ? `↩️ *${it.nome}*: baixa retirada. Volta a ser cobrado na chegada do vistoriador.` : `*${it.nome}* não tinha baixa.`);
+          } else if (sub.startsWith('dispens')) {
+            await PM.dispensar(it.nome);
+            await reply(`⚪ *${it.nome}*: dispensado do vídeo (não será cobrado). Para voltar: !portao desfazer ${it.nome}`);
+          } else {
+            const r = await PM.registrar(it.nome, { dia, por: null, origem: 'lançado pelo gestor' });
+            const agora = (await PM.situacao()).lista.concat(fora).find((i) => i.chave === it.chave);
+            await reply(r === 'novo' ? `✅ *${it.nome}*: vídeo do portão no manual registrado em ${(dia || PM.diaBR()).split('-').reverse().join('/')}.`
+              : `*${it.nome}* já tinha baixa${agora?.feito_em ? ` (${agora.feito_em.split('-').reverse().join('/')})` : ''}. Mantive a data. Para trocar: !portao desfazer ${it.nome} e lance de novo.`);
+          }
+          return true;
+        }
+        if (sub) { await reply(AJUDA_PORTAO); return true; }
+        for (const m of await PM.textoStatus()) await reply(m);
+      } catch (e) { console.error('[portão]', e.message); await reply(`⚠️ Não consegui: ${e.message}`); }
       return true;
     }
 

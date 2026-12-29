@@ -154,6 +154,7 @@ function atualizarIdas() {
   if (dados.atendimento) etapa('Atendimento', () => escreverAtendimento(ss, dados.atendimento));
   if (dados.apuracao) etapa('Apuração', () => escreverApuracao(ss, dados.apuracao));
   if (dados.apuracao) etapa('Pauta Assembleia', () => escreverPauta(ss, dados.apuracao));
+  if (dados.portao) etapa('Portão Manual', () => escreverPortao(ss, dados.portao));
   etapa('Assembleia', () => {
     if (!ss.getSheetByName(ABA_ASSEMBLEIA)) criarAssembleia(ss);
     ss.getSheetByName(ABA_ASSEMBLEIA).getRange('H2').setValue('Atualizado em ' + quando);
@@ -1208,6 +1209,30 @@ function escreverAtendimento(ss, A) {
 
 // ---------------------------------------------------------------- aba Pauta Assembleia
 // Assuntos para analisar quando a assembleia do condomínio for agendada (mesmo que o chamado já esteja resolvido).
+// Controle do vídeo "portão no manual": um por condomínio, com o dia em que foi enviado e por quem
+function escreverPortao(ss, P) {
+  if (!P || !P.itens) return;
+  const r = ss.getSheetByName('Portão Manual') || ss.insertSheet('Portão Manual', 2);
+  const COLS = ['Condomínio', 'Carteira', 'Situação', 'Feito em', 'Enviado por', 'Origem', 'Observação'];
+  if (r.getFilter()) r.getFilter().remove();
+  r.getRange(1, 1, r.getMaxRows(), r.getMaxColumns()).breakApart();
+  r.clear();
+  r.setHiddenGridlines(true);
+  [220, 110, 110, 100, 130, 240, 240].forEach((w, i) => r.setColumnWidth(i + 1, w));
+  r.getRange(1, 1, 1, COLS.length).merge().setValue('Vídeo do portão no manual').setFontFamily('Montserrat').setFontSize(16).setFontWeight('bold').setFontColor(BRANCO).setBackground(AZUL);
+  r.getRange(2, 1, 1, COLS.length).merge().setValue(P.feitos + ' de ' + P.total + ' condomínios com vídeo · faltam ' + (P.total - P.feitos) +
+    ' · baixa automática: vídeo no grupo ' + (P.grupo || 'Portão Manual') + ' com o nome do condomínio na legenda').setFontSize(9).setFontColor('#c9d3e6').setBackground(AZUL);
+  r.getRange(4, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL);
+  const l = P.itens.map((x) => [x.condominio, x.carteira, x.situacao, x.feito_em, x.por, x.origem, x.obs]);
+  if (l.length) {
+    r.getRange(5, 1, l.length, COLS.length).setNumberFormat('@').setValues(l.map((x) => x.map((v) => String(v == null ? '' : v))))
+      .setFontSize(10).setVerticalAlignment('middle').setBorder(null, null, true, null, null, true, LINHA, SpreadsheetApp.BorderStyle.SOLID);
+    const cor = { Feito: '#d9ead3', Pendente: '#fce5cd', Dispensado: '#efefef' };
+    r.getRange(5, 3, l.length, 1).setBackgrounds(l.map((x) => [cor[x[2]] || '#ffffff'])).setFontWeight('bold').setHorizontalAlignment('center');
+    r.getRange(4, 1, l.length + 1, COLS.length).createFilter();
+  }
+}
+
 function escreverPauta(ss, A) {
   if (!A.pauta) return;
   const r = ss.getSheetByName('Pauta Assembleia') || ss.insertSheet('Pauta Assembleia', 2);

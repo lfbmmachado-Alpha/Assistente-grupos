@@ -691,3 +691,31 @@ export async function calibrar1229d() {
   if (r?.ocupado) { setTimeout(() => calibrar1229d().catch((e) => console.error('[calibrar d]', e.message)), 2 * 60 * 1000); return; }
   await setSetting(chave, new Date().toISOString());
 }
+
+// 29/12/2026 18:24: controle do vídeo "portão no manual". O Luiz adicionou a IA ao grupo Portão Manual e passou os condomínios que já têm
+// o vídeo; entram com a data de hoje, como referência. Daqui para a frente a baixa é pelo vídeo no grupo.
+export async function portao1229() {
+  const chave = 'portao_20261229';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2027-01-05T03:00:00Z')) return;
+  const PM = await import('./portao.js');
+  const JA_TEM = ['Antares', 'Augustus', 'Barão de Mauá', 'Cooperar', 'Correia de Almeida', 'Cristiana', 'De Paula Ribeiro', 'Efigênia', 'Eny', 'Flora Bandeira', 'Ipê Amarelo', 'Lilia'];
+  const { lista } = await PM.situacao();
+  const fora = [];
+  for (const nome of JA_TEM) {
+    const a = PM.acharNoTexto(nome, lista);
+    if (a.length !== 1) fora.push(nome);
+    await PM.registrar(a.length === 1 ? a[0].nome : nome, { dia: '2026-12-29', por: null, origem: 'lista inicial (data de referência)' });
+  }
+  const g = await PM.localizarGrupo();
+  await setSetting(chave, new Date().toISOString());
+  const d = await PM.planilhaPortao();
+  await sendToSuggestionGroup(`🎥 *Controle do vídeo "portão no manual" ligado*\n` +
+    `✅ ${d.feitos} de ${d.total} condomínios já têm o vídeo (os ${JA_TEM.length} da sua lista entraram com a data de hoje, 29/12). Faltam ${d.total - d.feitos}.\n\n` +
+    (g.grupo ? `📥 Grupo dos vídeos: *${g.grupo.name}*. Vídeo enviado ali com o nome do condomínio na legenda → baixa com o dia e quem enviou. Eu só leio esse grupo, não escrevo nele.\n`
+      : `⚠️ Não achei o grupo dos vídeos pelo nome${g.candidatos.length ? ` (candidatos: ${g.candidatos.join(' · ')})` : ''}. Mande aqui: *!portao grupo = Nome exato do grupo*\n`) +
+    `🔔 Quando o vistoriador chegar a um condomínio sem vídeo, cobro no grupo dele (uma vez por dia por condomínio).\n` +
+    `↩️ No grupo do próprio vistoriador eu confirmo a baixa; se o vídeo vier sem o nome do condomínio, peço o nome a ele. Desligar: *!portao retorno desligar*\n` +
+    (fora.length ? `\n❔ Não achei no quadro de vistorias: ${fora.join(', ')} (ficaram registrados com o nome que você mandou).\n` : '') +
+    `\nVer a situação: *!portao* · aba *Portão Manual* da planilha · comandos: *!portao ajuda*`);
+}
