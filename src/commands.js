@@ -388,6 +388,12 @@ export async function handleCommand(msg, suggestionGroup) {
           await sendDocument(msg.chatJid, pl.base64, pl.fileName, '📋 Apuração de pendências · uso restrito aos gestores');
           return true;
         }
+        if (sub === 'parabens' || sub === 'parabéns') {
+          const liga = !/^(deslig|nao)/.test(normalize(args[1] || ''));
+          await setSetting('apuracao_parabens', liga ? 'sim' : 'nao');
+          await reply(liga ? '👏 Parabéns diário aos vistoriadores: *ligado*.' : '👏 Parabéns diário aos vistoriadores: *desligado*.');
+          return true;
+        }
         if (sub === 'alerta') {
           const liga = !/^(deslig|nao)/.test(normalize(args[1] || ''));
           await setSetting('alerta_pendencias', liga ? 'sim' : 'nao');

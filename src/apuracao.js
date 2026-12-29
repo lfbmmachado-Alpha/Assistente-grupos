@@ -290,7 +290,7 @@ export async function dados() {
       ja_realizado: o.ja_realizado || '', falta: o.man_falta && c.classe !== 'Resolvida' ? o.man_falta : ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
       area: nomeTipo(o.man_area || o.area, o.man_pedido || o.pedido),
       pauta: o.man_assembleia === '-' ? '' : (o.man_assembleia || (c.classe === 'Sem necessidade de atuação' ? '' : o.assembleia) || ''), pauta_origem: o.man_assembleia ? 'Gestor' : 'Sugestão da leitura', por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
-      aberta_em: o.aberta_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
+      aberta_em: o.aberta_em, corrigido_em: o.man_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
       justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || '')),
       confianca: manual ? 'alta' : (o.confianca || 'media'), validar: manual ? '' : (o.validar || ''), corrigida: !!manual,
       resolvida_em: o.resolvida_em, resolvido_por: o.resolvido_por || '', status: STATUS[o.status] || o.status, origem: o.origem || '',
@@ -412,6 +412,36 @@ export async function lembretes(agora = new Date()) {
   await setSetting('apuracao_lembretes', JSON.stringify(fica));
   return n;
 }
+// parabéns no grupo de cada vistoriador pelas demandas operacionais resolvidas no dia (pedido de 29/12)
+export async function parabens(agora = new Date()) {
+  if ((await getSetting('apuracao_parabens', 'sim')) === 'nao') return 0;
+  const dia = (d) => (d ? br(d).toISOString().slice(0, 10) : '');
+  const hoje = dia(agora);
+  if ((await getSetting('apuracao_parabens_dia')) === hoje) return 0;
+  const d = await dados();
+  if (!d) return 0;
+  const por = {};
+  for (const i of d.itens) {
+    if (i.classe !== 'Resolvida' || !/operacional/i.test(i.area) || i.carteira === 'Sem responsável') continue;
+    if (dia(i.resolvida_em) !== hoje && dia(i.corrigido_em) !== hoje) continue;
+    (por[i.carteira] ||= []).push(i);
+  }
+  await setSetting('apuracao_parabens_dia', hoje);
+  if (!Object.keys(por).length) return 0;
+  const { gruposPessoas } = await import('./diario.js');
+  const { sendText } = await import('./evolution.js');
+  const grupos = await gruposPessoas(Object.keys(por));
+  let n = 0;
+  for (const [nome, l] of Object.entries(por)) {
+    const g = grupos[normalize(nome)];
+    if (!g) continue; // sem grupo próprio: não manda para o geral
+    await sendText(g.jid, `👏 *Parabéns, ${nome}!*\n\nHoje ${l.length === 1 ? 'foi resolvida 1 demanda' : `foram resolvidas ${l.length} demandas`} da sua carteira:\n\n` +
+      l.slice(0, 15).map((i) => `✅ *${i.condominio}* — ${i.problema} _(aberta em ${dmh(i.aberta_em).slice(0, 5)})_`).join('\n') +
+      `${l.length > 15 ? `\n… e mais ${l.length - 15}` : ''}\n\nÓtimo trabalho!`).catch((e) => console.error('[parabéns]', nome, e.message));
+    n++;
+  }
+  return n;
+}
 export async function rodarApuracao() {
   if ((await getSetting('apuracao_ligada', 'nao')) !== 'sim') return;
   await lembretes().catch((e) => console.error('[lembretes]', e.message));
@@ -429,6 +459,8 @@ export async function rodarApuracao() {
       console.log('[apuração]', hh, JSON.stringify(r));
     }
   }
+  // depois da leitura das 18h
+  if (min >= 18 * 60 + 10 && min < 19 * 60 && !rodando) await parabens().catch((e) => console.error('[parabéns]', e.message));
   if (min >= 18 * 60 && min < 19 * 60 && !rodando && (await getSetting('apuracao_resumo')) !== dia) {
     await setSetting('apuracao_resumo', dia);
     await sendToSuggestionGroup(await textoResumo());
@@ -447,7 +479,7 @@ export async function planilhaApuracao() {
   return { pauta, desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
     itens: d.itens.slice().sort((a, b) => cart(a).localeCompare(cart(b)) || (ordem(a) - ordem(b))).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
       prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
-      feito: i.ja_realizado, falta: i.falta, area: i.area, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
+      feito: i.ja_realizado, falta: i.falta, area: i.area, quem: i.por_quem, aberto: dmh(i.aberta_em).slice(0, 5), desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
       confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa })) };
 }
 

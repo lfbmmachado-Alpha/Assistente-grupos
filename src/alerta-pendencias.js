@@ -6,6 +6,7 @@ import { normalize } from './groups.js';
 import { gruposPessoas, grupoGeral } from './diario.js';
 import { hojeBR } from './leituras.js';
 
+const diaMes = (d) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
 const FORA = ['Resolvida', 'Sem necessidade de atuação', 'Informações insuficientes'];
 const chaveNome = (s) => normalize(String(s || '')).replace(/\b(condominio|cond|edificio|ed|residencial|do|da|de)\b\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -33,7 +34,7 @@ export async function avisarPendenciasNaVisita(condoNome, vistoriador, ts = new 
   if (!g) return null;
   const peso = (i) => (i.negligenciada ? 0 : i.atraso ? 1 : 2);
   const linhas = l.sort((a, b) => peso(a) - peso(b) || a.id - b.id).slice(0, 10)
-    .map((i) => `• *${i.id}* ${i.problema}${i.falta ? `\n   ↳ ${i.falta}` : ''}${i.atraso ? ' _(em atraso)_' : ''}`);
+    .map((i) => `• *${i.id}* ${i.problema} _(aberta em ${diaMes(i.aberta_em)})_${i.falta ? `\n   ↳ ${i.falta}` : ''}${i.atraso ? ' _(em atraso)_' : ''}`);
   await sendText(g.jid, `📌 *Pendências — ${l[0].condominio}*\n\n${vistoriador}, aproveite que está no condomínio para verificar:\n\n${linhas.join('\n')}` +
     `${l.length > 10 ? `\n… e mais ${l.length - 10} na aba Apuração` : ''}`);
   for (const k of Object.keys(mapa)) if (!k.endsWith(`|${hoje}`)) delete mapa[k];
