@@ -1221,7 +1221,7 @@ function escreverPortao(ss, P) {
   [220, 110, 110, 100, 130, 240, 240].forEach((w, i) => r.setColumnWidth(i + 1, w));
   r.getRange(1, 1, 1, COLS.length).merge().setValue('Vídeo do portão no manual').setFontFamily('Montserrat').setFontSize(16).setFontWeight('bold').setFontColor(BRANCO).setBackground(AZUL);
   r.getRange(2, 1, 1, COLS.length).merge().setValue(P.feitos + ' de ' + P.total + ' condomínios com vídeo · faltam ' + (P.total - P.feitos) +
-    ' · baixa automática: vídeo no grupo ' + (P.grupo || 'Portão Manual') + ' com o nome do condomínio na legenda').setFontSize(9).setFontColor('#c9d3e6').setBackground(AZUL);
+    (P.grupo ? ' · baixa automática: vídeo no grupo ' + P.grupo + ' com o nome do condomínio na legenda' : ' · GRUPO DOS VÍDEOS NÃO LOCALIZADO: mande !portao grupo = Nome do grupo')).setFontSize(9).setFontColor('#c9d3e6').setBackground(AZUL);
   r.getRange(4, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold').setFontSize(9).setFontColor(BRANCO).setBackground(AZUL);
   const l = P.itens.map((x) => [x.condominio, x.carteira, x.situacao, x.feito_em, x.por, x.origem, x.obs]);
   if (l.length) {
