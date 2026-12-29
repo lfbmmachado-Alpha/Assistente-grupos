@@ -136,6 +136,12 @@ async function processar(d) {
     let P = null, ehPortao = false;
     try { P = await import('./portao.js'); ehPortao = await P.ehGrupoPortao(msg.chatJid, chat); }
     catch (e) { console.error('[portão]', e.message); } // falha aqui nunca pode parar a leitura dos outros grupos
+    let ehAcervo = false; try { ehAcervo = !!P && !ehPortao && (await P.ehGrupoAcervo(msg.chatJid)); } catch {}
+    if (ehAcervo) { // grupo só do gestor com a IA: vídeos antigos para o acervo (sem cobrança, sem confirmação a vistoriador)
+      const r = await P.tratarMensagemGrupo(msg, { acervo: true }).catch((e) => { console.error('[portão] acervo', e.message); return null; });
+      console.log(`[recebida] interno (acervo do portão) → ${r?.tipo || 'erro'}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
+      return;
+    }
     if (ehPortao) {
       const r = await P.tratarMensagemGrupo(msg).catch((e) => { console.error('[portão]', e.message); return null; });
       console.log(`[recebida] interno "${chat.name || msg.chatJid}" (portão manual) → ${r?.tipo || 'erro'}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
@@ -198,6 +204,8 @@ async function processar(d) {
   if (ehVisita) {
     await processarVisita({ ...chat, condo_key: condoKey }, condoKey, msg).catch((e) => console.error('[visita]', e.message));
   }
+  // morador diz que o portão não abre → vídeo "portão no manual" do condomínio no grupo da equipe (Sindicância geral)
+  if (grupoCondo && !msg.equipe && !msg.fromMe && chat.kind === 'moradores') import('./portao.js').then((P) => P.talvezEnviarVideo(chat, condoKey, msg)).catch((e) => console.error('[portão] envio', e.message));
   if (!ok) {
     if (grupoCondo) await saveMessage({ ...msg, fromMe: msg.equipe, kind: chat.kind }).catch(() => {});
     return;

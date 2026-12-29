@@ -582,6 +582,25 @@ export async function handleCommand(msg, suggestionGroup) {
       return true;
     }
 
+    case 'dropbox': {
+      const D = await import('./dropbox.js');
+      const sub = normalize(args[0] || '');
+      try {
+        if (!D.configurado()) { await reply('⚠️ Faltam as variáveis DROPBOX_APP_KEY e DROPBOX_APP_SECRET no Railway.'); return true; }
+        if (sub === 'conectar') { await reply(`🔗 *Conectar o Dropbox*\n1) Abra o link e clique em Permitir:\n${D.linkAutorizacao()}\n\n2) O Dropbox mostra um código. Mande aqui:\n*!dropbox codigo* e o código`); return true; }
+        if (sub === 'codigo' || sub === 'code') {
+          const cod = args.slice(1).join('').trim();
+          if (!cod) { await reply('Use: !dropbox codigo XXXXX'); return true; }
+          await D.trocarCodigo(cod);
+          const caminho = await D.enviarArquivo('/LEIA-ME.txt', Buffer.from('Pasta dos vídeos "portão no manual" da Alpha. Um arquivo por condomínio, gravado pela Ana.\n'));
+          await reply(`✅ Dropbox conectado. Gravei um arquivo de teste (${caminho}) na pasta *Aplicativos/PORTAO MANUAL*. A partir de agora, todo vídeo com baixa é guardado lá.`);
+          return true;
+        }
+        await reply((await D.conectado()) ? '✅ Dropbox conectado.' : '🔗 Dropbox ainda não conectado. Mande *!dropbox conectar*.');
+      } catch (e) { await reply(`⚠️ ${e.message}`); }
+      return true;
+    }
+
     case 'portao':
     case 'portoes':
     case 'portaomanual': {
@@ -596,7 +615,11 @@ export async function handleCommand(msg, suggestionGroup) {
 !portao dispensar Nome — condomínio sem portão automático (não cobra)
 !portao alerta desligar|ligar — cobrança na chegada do vistoriador
 !portao retorno desligar|ligar — confirmação da baixa e pedido do nome no grupo do vistoriador
-!portao grupo = Nome do grupo — grupo onde os vídeos são enviados
+!portao grupo = Nome do grupo — grupo onde os vistoriadores enviam os vídeos
+!portao acervo = Nome do grupo — grupo só seu com a IA, para guardar vídeos antigos
+!portao envio = Nome do grupo — grupo da equipe que recebe o vídeo quando o portão não abre
+!portao envio desligar|ligar — envio automático
+!portao video Nome — manda aqui o vídeo guardado, para conferir
 
 A baixa é automática: vídeo no grupo dos vídeos, com o nome do condomínio na legenda.`;
       try {
@@ -611,6 +634,27 @@ A baixa é automática: vídeo no grupo dos vídeos, com o nome do condomínio n
           const liga = !/^deslig/.test(normalize(args[1] || ''));
           await setSetting('portao_retorno', liga ? 'sim' : 'nao');
           await reply(liga ? '🎥 Retorno ao vistoriador (confirmação da baixa e pedido do nome do condomínio, no grupo dele): *ligado*.' : '🎥 Retorno ao vistoriador: *desligado*. A baixa continua; vídeo sem nome de condomínio passa a ser avisado só aqui.');
+          return true;
+        }
+        if (sub === 'acervo' || sub === 'envio') {
+          const nome = linha1.split('=')[1]?.trim();
+          if (!nome && sub === 'envio' && /^(deslig|lig)/.test(normalize(args[1] || ''))) {
+            const liga = !/^deslig/.test(normalize(args[1])); await setSetting('portao_envio_auto', liga ? 'sim' : 'nao');
+            await reply(liga ? '🚪 Envio automático do vídeo quando o portão não abre: *ligado*.' : '🚪 Envio automático do vídeo: *desligado*.'); return true;
+          }
+          if (!nome) { await reply(`Use: !portao ${sub} = Nome do grupo`); return true; }
+          const g = await PM.definirGrupoExtra(sub, nome);
+          await reply(!g ? `Não achei um grupo (único) com o nome "${nome}". Confira se a IA está no grupo e mande o nome exato.`
+            : sub === 'acervo' ? `✅ *${g.name}* é o grupo de acervo. Mande lá cada vídeo com o nome do condomínio na legenda: guardo no Dropbox e aviso aqui. Não mexo na data de quem já tem baixa.`
+              : `✅ *${g.name}* recebe o vídeo do portão no manual quando um morador avisar que o portão não abre.`);
+          return true;
+        }
+        if (sub === 'video') {
+          const alvo = linha1.replace(/^\S+\s+\S+\s*/, '');
+          const { lista } = await PM.situacao();
+          const a = PM.acharNoTexto(alvo, lista);
+          if (a.length !== 1) { await reply(`Não achei "${alvo}" (ou serve para mais de um). Mande o nome completo.`); return true; }
+          await PM.enviarVideoDe(a[0], msg.chatJid);
           return true;
         }
         if (sub === 'grupo') {

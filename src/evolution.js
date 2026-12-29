@@ -95,6 +95,18 @@ export async function sendDocument(jid, base64, fileName, caption = '') {
   return body;
 }
 
+// Envia um vídeo para um chat
+export async function sendVideo(jid, base64, fileName, caption = '', mimetype = 'video/mp4') {
+  const res = await fetch(base('/message/sendMedia'), {
+    method: 'POST', headers,
+    body: JSON.stringify({ number: jid, mediatype: 'video', mimetype, caption, media: base64, fileName }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`sendMedia ${res.status}: ${JSON.stringify(body).slice(0, 200)}`);
+  if (body?.key?.id) sentIds.add(body.key.id);
+  return body;
+}
+
 // Mensagens que a Evolution já guardou de um chat (desde que o número entrou), mais recentes primeiro
 export async function fetchMessages(remoteJid, limite = 1500) {
   const todos = [];

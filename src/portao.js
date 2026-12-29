@@ -8,7 +8,8 @@
 //    condomínio, pede o nome. Quem não tem grupo próprio: o aviso vai para o grupo de sugestões. Desligar: !portao retorno desligar
 // A IA só LÊ o grupo Portão Manual; não escreve nele. Não é grupo de condomínio: não gera sugestão, ida nem pendência.
 import { pool, getSetting, setSetting } from './db.js';
-import { sendText, fetchAllGroups } from './evolution.js';
+import { sendText, fetchAllGroups, getMediaBase64, sendVideo } from './evolution.js';
+import * as DBX from './dropbox.js';
 import { normalize, chaveDoNome } from './groups.js';
 import { gruposPessoas, grupoGeral } from './diario.js';
 import { universo, nomeVistoriador } from './visitas.js';
@@ -53,6 +54,10 @@ function tabelas() {
         avisado   BOOLEAN DEFAULT FALSE        -- vídeo sem condomínio: já foi pedido o nome (ao autor ou ao gestor)
       );
       ALTER TABLE portao_msgs ADD COLUMN IF NOT EXISTS avisado_em TIMESTAMPTZ;
+      ALTER TABLE portao_msgs ADD COLUMN IF NOT EXISTS key_json TEXT;      -- chave da mensagem (para baixar o vídeo depois)
+      ALTER TABLE portao_manual ADD COLUMN IF NOT EXISTS video_path TEXT;  -- arquivo no Dropbox (acervo)
+      ALTER TABLE portao_manual ADD COLUMN IF NOT EXISTS video_mime TEXT;
+      ALTER TABLE portao_manual ADD COLUMN IF NOT EXISTS video_em TIMESTAMPTZ;
       ALTER TABLE portao_msgs ADD COLUMN IF NOT EXISTS avisado_gestor BOOLEAN DEFAULT FALSE; -- o gestor já foi avisado
       `).catch((e) => { pronto = null; throw e; });
   }
@@ -178,7 +183,7 @@ export async function situacao() {
     const chave = chaveDoNome(i.nome);
     const r = por.get(chave);
     if (r) usados.add(chave);
-    return { nome: i.nome, chave, condo_key: i.condo_key, vistoriador: i.vistoriador, situacao: r ? r.situacao : 'pendente', feito_em: r?.feito_em || '', por: r?.por || '', origem: r?.origem || '', obs: r?.obs || '' };
+    return { nome: i.nome, chave, condo_key: i.condo_key, vistoriador: i.vistoriador, situacao: r ? r.situacao : 'pendente', feito_em: r?.feito_em || '', por: r?.por || '', origem: r?.origem || '', obs: r?.obs || '', video: r?.video_path || '' };
   });
   // registrados que não estão (ou não estão mais) no quadro: continuam guardados e aparecem à parte
   const fora = rows.filter((r) => !usados.has(r.chave)).map((r) => ({ nome: r.condo_nome, chave: r.chave, condo_key: null, vistoriador: 'Fora do quadro', situacao: r.situacao, feito_em: r.feito_em || '', por: r.por || '', origem: r.origem || '', obs: r.obs || '' }));
@@ -258,10 +263,41 @@ async function confirmarAoAutor(por, res, quando, ref) {
   if (rep.length) linhas.push(`ℹ️ ${rep.join(', ')} já ${rep.length > 1 ? 'tinham' : 'tinha'} vídeo no controle. Anotei o novo envio.`);
   if (linhas.length) await sendText(g.jid, linhas.join('\n'));
 }
-async function baixar(condos, { quando, por, msgId, ids, autor = null, ref = null }) {
+// ---------- acervo no Dropbox ----------
+// Guarda o vídeo da mensagem na pasta do Dropbox, um arquivo por condomínio (o mais novo substitui o anterior).
+export async function guardarVideo(nomes, key, { avisar = false } = {}) {
+  if (!(await DBX.conectado())) { console.log('[portão] Dropbox não conectado: vídeo não guardado'); return false; }
+  try {
+    if (!key) throw new Error('não tenho como baixar esse vídeo do WhatsApp (mensagem anterior à minha entrada no grupo)');
+    const m = await getMediaBase64(key);
+    if (!m?.base64) throw new Error('o WhatsApp não devolveu o arquivo do vídeo');
+    const buf = Buffer.from(m.base64, 'base64');
+    const mime = /video\//.test(m.mimetype || '') ? m.mimetype.split(';')[0] : 'video/mp4';
+    for (const nome of nomes) {
+      const caminho = await DBX.enviarArquivo(DBX.nomeArquivo(nome, mime === 'video/quicktime' ? 'mov' : 'mp4'), buf);
+      await q(`UPDATE portao_manual SET video_path = $2, video_mime = $3, video_em = now() WHERE chave = $1`, [chaveDoNome(nome), caminho, mime]);
+      console.log(`[portão] vídeo guardado no Dropbox: ${caminho} (${Math.round(buf.length / 1024)} KB)`);
+    }
+    if (avisar) await sendToSuggestionGroup(`💾 Vídeo guardado no Dropbox: *${nomes.join(', ')}*`);
+    return true;
+  } catch (e) {
+    console.error('[portão] guardar vídeo', e.message);
+    await sendToSuggestionGroup(`⚠️ *Portão Manual:* dei a baixa, mas não consegui guardar no Dropbox o vídeo de *${nomes.join(', ')}*: ${e.message}`).catch(() => {});
+    return false;
+  }
+}
+async function baixar(condos, { quando, por, msgId, ids, autor = null, ref = null, acervo = false, keyExtra = null }) {
   const res = [];
-  for (const c of condos) res.push({ nome: c.nome, resultado: await registrar(c.nome, { quando, por, msgId, origem: 'vídeo no grupo' }) });
-  confirmarAoAutor(por, res, quando, ref).catch((e) => console.error('[portão] confirmação', e.message));
+  const ja = acervo ? new Map((await q(`SELECT chave, situacao FROM portao_manual`)).rows.map((r) => [r.chave, r.situacao])) : new Map();
+  for (const c of condos) {
+    // no grupo de acervo (vídeos antigos reenviados pelo gestor) quem já tem baixa mantém a data e não ganha anotação
+    if (acervo && ja.get(chaveDoNome(c.nome)) === 'feito') { res.push({ nome: c.nome, resultado: 'acervo' }); continue; }
+    res.push({ nome: c.nome, resultado: await registrar(c.nome, { quando, por: acervo ? null : por, msgId, origem: acervo ? 'acervo (enviado pelo gestor)' : 'vídeo no grupo' }) });
+  }
+  { const k = (await q(`SELECT key_json FROM portao_msgs WHERE id = $1`, [msgId])).rows[0]?.key_json;
+    let key = keyExtra; try { if (k) key = JSON.parse(k); } catch {}
+    guardarVideo(condos.map((c) => c.nome), key, { avisar: acervo }).catch((e) => console.error('[portão] acervo', e.message)); }
+  if (!acervo) confirmarAoAutor(por, res, quando, ref).catch((e) => console.error('[portão] confirmação', e.message));
   const chave = condos.map((c) => chaveDoNome(c.nome)).join(',');
   await q(`UPDATE portao_msgs SET chave = $2 WHERE id = ANY($1)`, [ids, chave]);
   if (autor) await q(`UPDATE portao_msgs SET chave = $2 WHERE autor_id = $1 AND video AND chave IS NULL AND ${SO_MIDIA} AND ts >= $3 AND ts <= $4`,
@@ -270,14 +306,14 @@ async function baixar(condos, { quando, por, msgId, ids, autor = null, ref = nul
   return res;
 }
 
-export async function tratarMensagemGrupo(msg) {
+export async function tratarMensagemGrupo(msg, { acervo = false } = {}) {
   await tabelas();
   const video = ehVideo(msg);
   const autor = idAutor(msg);
   const quem = await quemEnviou(msg);
   const ts = new Date(msg.ts || Date.now());
-  const ins = await q(`INSERT INTO portao_msgs (id, ts, autor_id, autor, quem, video, texto) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
-    [msg.id, ts, autor, msg.authorName || '', quem, video, String(msg.text || '').slice(0, 1000)]);
+  const ins = await q(`INSERT INTO portao_msgs (id, ts, autor_id, autor, quem, video, texto, key_json) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING`,
+    [msg.id, ts, autor, msg.authorName || '', quem, video, String(msg.text || '').slice(0, 1000), video && msg.key ? JSON.stringify(msg.key) : null]);
   if (!ins.rowCount) return { tipo: 'repetida' };
   const { itens } = await universo();
   if (video) {
@@ -294,7 +330,7 @@ export async function tratarMensagemGrupo(msg) {
       console.log(`[portão] vídeo de ${quem} sem condomínio identificado (aguardando o nome)`);
       return { tipo: 'pendente' };
     }
-    return { tipo: 'baixa', itens: await baixar(condos, { quando: ts, por: quem, msgId: msg.id, ids, autor }) };
+    return { tipo: 'baixa', itens: await baixar(condos, { quando: ts, por: quem, msgId: msg.id, ids, autor, acervo }) };
   }
   // texto: resposta citando um vídeo que ficou sem condomínio, ou o nome logo depois de um vídeo sem legenda (mesmo autor, até 10 minutos)
   let pend = [];
@@ -306,14 +342,15 @@ export async function tratarMensagemGrupo(msg) {
   if (!pend.length && !citouVideoAntigo) return { tipo: 'nada' };
   const condos = await identificar(msg.text, itens, { estrito: true });
   if (!condos.length) return { tipo: 'nada' };
-  if (citouVideoAntigo) return { tipo: 'baixa', itens: await baixar(condos, { quando: ts, por: quem, msgId: msg.quotedId, ids: [msg.id] }) }; // vídeo de antes de a IA entrar no grupo
+  if (citouVideoAntigo) return { tipo: 'baixa', itens: await baixar(condos, { quando: ts, por: quem, msgId: msg.quotedId, ids: [msg.id], acervo,
+    keyExtra: { remoteJid: msg.chatJid, id: msg.quotedId, fromMe: false } }) }; // vídeo de antes de a IA entrar no grupo
   // cada nome dá baixa em um "envio" (vídeos sem legenda a até 30 s um do outro), do mais antigo para o mais novo:
   // "vídeo, vídeo, Antares, Augustus" → o 1º é do Antares e o 2º do Augustus; o que sobrar sem nome continua aguardando
   const grupos = [];
   for (const p of pend) { const u = grupos[grupos.length - 1]; if (u && new Date(p.ts) - new Date(u[u.length - 1].ts) <= ALBUM) u.push(p); else grupos.push([p]); }
   const usados = grupos.slice(0, Math.max(1, condos.length)).flat();
   const v = usados[0];
-  return { tipo: 'baixa', itens: await baixar(condos, { quando: v.ts, por: v.quem, msgId: v.id, ids: [...usados.map((x) => x.id), msg.id], ref: ts }) };
+  return { tipo: 'baixa', itens: await baixar(condos, { quando: v.ts, por: v.quem, msgId: v.id, ids: [...usados.map((x) => x.id), msg.id], ref: ts, acervo }) };
 }
 
 // Legenda editada depois (o vistoriador acrescentou o nome do condomínio)
@@ -408,7 +445,7 @@ export async function textoStatus() {
     if (!meus.length) continue;
     const f = meus.filter((i) => i.situacao === 'feito');
     const faltam = meus.filter((i) => i.situacao === 'pendente').map((i) => i.nome);
-    blocos.push(`👷 *${v}* — ${f.length} de ${meus.length}${f.length ? `\n✅ ${f.map((i) => `${i.nome} (${ddmm(i.feito_em)})`).join(', ')}` : ''}${faltam.length ? `\n⏳ Faltam: ${faltam.join(', ')}` : '\n🎉 Todos feitos'}`);
+    blocos.push(`👷 *${v}* — ${f.length} de ${meus.length}${f.length ? `\n✅ ${f.map((i) => `${i.nome} (${ddmm(i.feito_em)}${i.video ? ' 💾' : ''})`).join(', ')}` : ''}${faltam.length ? `\n⏳ Faltam: ${faltam.join(', ')}` : '\n🎉 Todos feitos'}`);
   }
   const disp = lista.filter((i) => i.situacao === 'dispensado').map((i) => i.nome);
   if (disp.length) blocos.push(`⚪ Dispensados (sem portão automático): ${disp.join(', ')}`);
@@ -425,6 +462,73 @@ export async function planilhaPortao() {
   const conta = lista.filter((i) => i.situacao !== 'dispensado');
   const itens = [...lista, ...fora].sort((a, b) => normalize(a.vistoriador).localeCompare(normalize(b.vistoriador)) || ordemSit[a.situacao] - ordemSit[b.situacao] || a.nome.localeCompare(b.nome))
     .map((i) => ({ condominio: i.nome, carteira: i.vistoriador, situacao: i.situacao === 'feito' ? 'Feito' : i.situacao === 'dispensado' ? 'Dispensado' : 'Pendente',
-      feito_em: ddmmaa(i.feito_em), por: i.por, origem: i.origem ? i.origem.charAt(0).toUpperCase() + i.origem.slice(1) : '', obs: i.obs }));
+      feito_em: ddmmaa(i.feito_em), por: i.por, origem: i.origem ? i.origem.charAt(0).toUpperCase() + i.origem.slice(1) : '', obs: [i.video ? 'Vídeo guardado no Dropbox' : (i.situacao === 'feito' ? 'Vídeo ainda não guardado' : ''), i.obs].filter(Boolean).join(' · ') }));
   return { total: conta.length, feitos: conta.filter((i) => i.situacao === 'feito').length, grupo: (await grupoPortao())?.nome || '', itens };
+}
+
+// ---------- grupo de acervo (só o gestor e a IA) e grupo que recebe o vídeo ----------
+async function acharGrupoPorNome(nome) {
+  const alvo = normalize(nome);
+  let grupos = [];
+  try { grupos = await fetchAllGroups(); } catch (e) { console.error('[portão] lista de grupos', e.message); }
+  if (!grupos.length) grupos = (await q(`SELECT jid, name FROM chats WHERE jid LIKE '%@g.us'`)).rows;
+  const l = grupos.filter((g) => normalize(g.name || '').includes(alvo));
+  return l.find((g) => normalize(g.name) === alvo) || (l.length === 1 ? l[0] : null);
+}
+export async function definirGrupoExtra(tipo, nome) { // tipo: acervo | envio
+  const g = await acharGrupoPorNome(nome);
+  if (!g) return null;
+  await setSetting(`portao_${tipo}`, g.jid); await setSetting(`portao_${tipo}_nome`, g.name);
+  await marcarInterno(g.jid, g.name);
+  return g;
+}
+export async function ehGrupoAcervo(chatJid) { const j = await getSetting('portao_acervo'); return !!j && j === chatJid; }
+async function grupoEnvio() {
+  let jid = await getSetting('portao_envio');
+  if (!jid) { const g = await definirGrupoExtra('envio', 'Sindicancia geral'); jid = g?.jid || null; }
+  return jid ? { jid, nome: (await getSetting('portao_envio_nome')) || 'Sindicância geral' } : null;
+}
+
+// ---------- morador avisa que o portão não abre → vídeo do condomínio no grupo da equipe ----------
+const TEM_PORTAO = /port[aã]o|port[oõ]es|garagem/i;
+const TEM_FALHA = /n[aã]o\s+(abre|abriu|abrindo|t[aá]\s+abrindo|est[aá]\s+abrindo|funciona|est[aá]\s+funcionando|t[aá]\s+funcionando|fecha|consigo|consegui|conseguimos|d[aá]\s+para\s+sair)|pres[oa]s?\b|travad|travou|parad[oa]|parou|sem\s+funcionar|estragad|estragou|quebr|emperr|n[oa]\s+manual|modo\s+manual|manualmente|sem\s+(energia|luz)/i;
+const INSTR_ENVIO = `Você recebe uma mensagem de morador num grupo de WhatsApp de condomínio. Responda se, AGORA, alguém não consegue entrar ou sair
+porque o portão (de garagem ou de pedestres) não abre ou está sem funcionar, ou se pedem para colocar/como colocar o portão no manual.
+Não conta: portão que não FECHA ou ficou aberto, barulho, lentidão, controle remoto ou tag de UM morador com defeito, assunto já resolvido,
+reclamação sobre algo que aconteceu outro dia, pedido de manutenção sem ninguém impedido de passar.
+Responda SOMENTE JSON: {"enviar": true|false, "motivo": "curto"}`;
+export async function talvezEnviarVideo(chat, condoKey, msg) {
+  if ((await getSetting('portao_envio_auto', 'sim')) === 'nao') return null;
+  const t = String(msg.text || '');
+  if (!TEM_PORTAO.test(t) || !TEM_FALHA.test(t)) return null;
+  if (Date.now() - new Date(msg.ts || Date.now()).getTime() > 30 * 60000) return null;
+  const { lista } = await situacao();
+  const it = lista.find((i) => i.condo_key === condoKey);
+  if (!it || it.situacao === 'dispensado') return null;
+  let mapa = {}; try { mapa = JSON.parse(await getSetting('portao_envio_recentes', '{}')) || {}; } catch {}
+  if (mapa[it.chave] && Date.now() - mapa[it.chave] < 3 * 3600000) return null; // já mandei há menos de 3 horas
+  let r = null;
+  try { r = await gerarJSON(INSTR_ENVIO, `Condomínio: ${it.nome}\nMensagem: ${t.slice(0, 600)}`, { leve: true, tarefa: 'Portão manual (enviar vídeo?)' }); } catch (e) { console.error('[portão] envio', e.message); }
+  if (r && r.enviar === false) return null; // se a IA falhar, manda: é grupo interno e o risco é alguém preso
+  const g = await grupoEnvio();
+  if (!g) { console.log('[portão] grupo de envio não definido'); return null; }
+  for (const k of Object.keys(mapa)) if (Date.now() - mapa[k] > 24 * 3600000) delete mapa[k];
+  mapa[it.chave] = Date.now(); await setSetting('portao_envio_recentes', JSON.stringify(mapa));
+  const cab = `🚪 *Portão não abre — ${it.nome}*\n${msg.authorName || 'Morador'}: “${t.replace(/\s+/g, ' ').slice(0, 200)}”`;
+  return enviarVideoDe(it, g.jid, cab);
+}
+// manda o vídeo guardado do condomínio para um grupo (ou avisa que não há vídeo)
+export async function enviarVideoDe(it, jid, cab = '') {
+  const r = (await q(`SELECT video_path, video_mime FROM portao_manual WHERE chave = $1`, [it.chave])).rows[0];
+  try {
+    if (!r?.video_path) throw Object.assign(new Error(it.situacao === 'feito' ? 'o vídeo deste condomínio ainda não está guardado no acervo' : 'este condomínio ainda não tem vídeo'), { semVideo: true });
+    const buf = await DBX.baixarArquivo(r.video_path);
+    await sendVideo(jid, buf.toString('base64'), r.video_path.replace(/^\//, ''), `${cab ? cab + '\n\n' : ''}▶️ Como colocar o portão no manual — *${it.nome}*`, r.video_mime || 'video/mp4');
+    console.log(`[portão] vídeo enviado: ${it.nome}`);
+    return 'video';
+  } catch (e) {
+    console.error('[portão] enviar vídeo', e.message);
+    await sendText(jid, `${cab ? cab + '\n\n' : ''}⚠️ Não enviei o vídeo do portão no manual: ${e.semVideo ? e.message : `falha ao buscar o arquivo (${e.message})`}.`);
+    return 'aviso';
+  }
 }
