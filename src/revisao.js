@@ -655,3 +655,23 @@ export async function calibrar1229b() {
   await sendToSuggestionGroup(`🔎 *Apuração: conferência, 2ª passada (mais rigorosa)*\nA 1ª passada aceitou promessa como prova ("vou repassar", "vou entrar em contato"). Corrigido: a prova precisa falar de coisa *feita*. O que mudou em relação à 1ª:\n\n${resumoTexto(r, { max: 25 })}\n` +
     `Os parabéns destas mudanças *não* foram enviados aos vistoriadores.\nPara corrigir alguma: *!apuracao corrigir <número> resolvida* (ou *pendente*).`);
 }
+
+// 29/12/2026 16:30: ajuste fino das travas de prova (a 2ª passada recusou frases feitas como "Fiação reconectada" e avisos no imperativo).
+// Reconfere só as que ficaram em "prova fraca", mais a 1633 e a 1350.
+export async function calibrar1229c() {
+  const chave = 'calibrar_20261229c';
+  if (await getSetting(chave)) return;
+  if (!(await getSetting('calibrar_20261229b'))) return; // a 2ª passada ainda não terminou: ela já usa as travas ajustadas
+  if (new Date() > new Date('2027-01-05T03:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  const ex = await P.execContinua();
+  const ids = [...new Set([1633, 1350, ...(await pool.query(`SELECT id FROM aud_ocorrencias WHERE exec = $1 AND ver_decisao = 'duvida' AND ver_motivo LIKE 'Prova fraca%'`, [ex.id])).rows.map((x) => x.id)])];
+  const antes = (await P.dados()).itens.filter((i) => ids.includes(i.id) && i.validar).length;
+  const r = await P.recalibrar({ ids });
+  if (r?.ocupado) { setTimeout(() => calibrar1229c().catch((e) => console.error('[calibrar c]', e.message)), 2 * 60 * 1000); return; }
+  if (!r.conferidas && r.falhas) { setTimeout(() => calibrar1229c().catch((e) => console.error('[calibrar c]', e.message)), 5 * 60 * 1000); return; }
+  await setSetting(chave, new Date().toISOString());
+  const depois = (await P.dados()).itens.filter((i) => ids.includes(i.id) && i.validar).length;
+  await sendToSuggestionGroup(`🔎 *Apuração: ajuste fino da conferência.* Reconferi ${r.conferidas} ocorrência(s) que tinham ficado com "prova fraca" por causa de frases que a trava não reconhecia (ex.: "fiação reconectada"). Precisavam de validação: ${antes}; agora: ${depois}. Nenhum parabéns foi enviado.`);
+}

@@ -36,17 +36,22 @@ const FEITO_S = rx(['conclu[ií]d', 'concluiu', 'conclu[ií]mos', 'finalizad', '
   'retirad[oa]s?\\b', 'retirou', 'retirei', 'retiramos', 'retiraram', 'removid', 'recolhid', 'recolhemos', 'recolheu', 'aplicad', 'aplicou', 'apliquei', 'aplicamos', 'cadastrad', 'cadastrei', 'cadastramos',
   'configurad', 'liberad[oa]', 'liberou', 'liberamos', 'abert[oa]\\b', 'abriu', 'fechad[oa]', 'fechou', 'voltou', 'parou', 'passou', 'pronto', 'tudo certo', 'ok\\b', 'devolvid', 'reposto', 'abastecid',
   'consegui\\b', 'conseguimos', 'conseguiu', 'inclu[ií]d', 'adicionad', 'localizad', 'encontrad', 'achou', 'achei', 'verificad[oa]s?\\b', 'verifiquei', 'verificamos', 'constatad', 'constatou', 'constatei', 'constatamos',
-  'enviad[oa]s?\\b', 'enviei', 'enviamos', 'enviou', 'seguem?\\b', 'em anexo', 'n[aã]o h[aá]', 'sem (sinal|vazamento|ind[ií]cio)', 'j[aá] (est[aá]|foi|foram|temos|tem\\b)', 'era (o|a|s[oó]|apenas)', 'engano']);
+  'enviad[oa]s?\\b', 'enviei', 'enviamos', 'enviou', 'seguem?\\b', 'em anexo', 'n[aã]o h[aá]', 'sem (sinal|vazamento|ind[ií]cio|falha|problema|defeito)', 'j[aá] (est[aá]|est[aã]o|foi|foram|temos|tem\\b)', 'era (o|a|s[oó]|apenas)', 'engano',
+  'conectad', 'reconectad', 'recolocad', 'recoloquei', 'coloquei', 'colocad[oa]s?\\b', 'desobstru', 'desentup', 'lubrific', 'testad', 'testei', 'testamos', 'reinici', 'apertad', 'apertei', 'fixad', 'vedad', 'podad', 'dedetizad',
+  'recarregad', 'terminad', 'terminou', 'terminamos', 'terminei', 'consertei', 'arrumei', 'instalei', 'resolvi\\b', 'liguei', 'religuei', 'desliguei', 'regulei', 'aproveitei', 'pront[oa]s?\\b',
+  'estive\\b', 'estivemos', 'esteve\\b', 'encontrei', 'encontramos', 'encontrou', 'nenhum ind[ií]cio', 'n[aã]o apresent(ou|a) (falha|problema|defeito)']);
 // conduta e decisão: palavras de orientação dada, aviso enviado, conversa feita, coisa aprovada
 const FEITO_C = rx(['orientad[oa]s?\\b', 'orientei', 'orientamos', 'orientou', 'notificad', 'notifiquei', 'notificamos', 'advertid', 'conversei', 'conversamos', 'conversou', 'falei', 'falamos', 'falou',
   'avisad', 'avisei', 'avisamos', 'comunicad', 'comunicamos', 'solicitad', 'solicitei', 'solicitamos', 'solicitou', 'contatei', 'contatamos', 'entrei em contato', 'entramos em contato', 'cobrei', 'cobramos',
   'pedi\\b', 'pedimos', 'informad', 'informei', 'informamos', 'informou', 'repassad[oa]', 'repassei', 'repassamos', 'repassou', 'encaminhad', 'encaminhei', 'encaminhamos', 'encaminhou', 'esclarecid', 'esclareci',
-  'respondid', 'agradecer', 'aprovad', 'definid', 'decidid', 'alinhad[oa]', 'alinhei', 'alinhamos', 'refor[cç]ad', 'reforcei', 'refor[cç]amos']);
+  'respondid', 'agradecer', 'aprovad', 'definid', 'decidid', 'alinhad[oa]', 'alinhei', 'alinhamos', 'refor[cç]ad', 'reforcei', 'refor[cç]amos',
+  // o próprio aviso ou a própria orientação aos moradores é a entrega, na conduta
+  'prezad[oa]s', 'gentileza', 'por favor', 'pe[cç]o\\b', 'solicito\\b', 'solicitem', 'orientem', 'n[aã]o liber', 'lembramos', 'refor[cç]o\\b', 'informo\\b', 'comunico\\b', 'aten[cç][aã]o', '[eé] proibid', 'n[aã]o [eé] permitid']);
 // conclusão física inequívoca: quando aparece, uma menção a etapa ("técnico acionado e portão consertado") não atrapalha
 const FORTE = rx(['instalad', 'instalou', 'instalamos', 'instalaram', 'trocad', 'trocou', 'troquei', 'trocamos', 'trocaram', 'substitu[ií]d', 'substituiu', 'consertad', 'consertou', 'consertaram', 'reparad',
   'arrumad', 'arrumou', 'funcionando', 'conclu[ií]d', 'concluiu', 'finalizad', 'finalizou', 'entregue', 'entreguei', 'resolvid', 'resolveu', 'normalizad', 'normalizou', 'restabelecid', 'limp[oa]s?\\b', 'limpou',
   'limpamos', 'retirad', 'retirou', 'retiramos', 'aplicad', 'aplicou', 'apliquei', 'cadastrad', 'liberad', 'voltou', 'parou', 'religad']);
-const PROMESSA = /\b(vou|irei|iremos|vamos|ir[aá]|ir[aã]o|estarei|estaremos|pretendo|pretendemos|preciso|precisamos)\s+\w+|\bestou\s+(conversando|verificando|averiguando|cobrando|tentando|aguardando|providenciando|vendo|na loja|indo)|\bestamos\s+(conversando|verificando|averiguando|cobrando|tentando|aguardando|providenciando|vendo|alinhando)|\bpara\s+(comprar|averiguar|verificar|or[cç]ar)\b|\b(agendad[oa]s?|marcad[oa]s?|previst[oa]s?|programad[oa]s?|reagendad[oa]s?)\b|\bser[aã]o?\b|\bem andamento\b|\baguardando\b|\bassim que\b|\bna pr[oó]xima\b|\beu mesmo retiro\b/i;
+const PROMESSA = /\b(vou|irei|iremos|vamos|ir[aá]|ir[aã]o|estarei|estaremos|pretendo|pretendemos|preciso|precisamos)\s+\w+|\bestou\s+(conversando|verificando|averiguando|cobrando|tentando|aguardando|providenciando|vendo|na loja|indo)|\bestamos\s+(conversando|verificando|averiguando|cobrando|tentando|aguardando|providenciando|vendo|alinhando)|\b(agendad[oa]s?|marcad[oa]s?|previst[oa]s?|programad[oa]s?|reagendad[oa]s?)\b|\bser[aã]o?\b|\bem andamento\b|\baguardando\b|\bassim que\b|\bna pr[oó]xima\b|\beu mesmo retiro\b/i;
 // etapas de serviço que parecem "feito" mas não são a entrega: comprar, orçar, acionar, abrir chamado
 const ETAPA = /\b(or[cç]amentos?|compra\s+(foi\s+)?(autorizada|aprovada|feita|realizada|efetuada)|comprad[oa]s?|comprei|compramos|comprou|encomendad[oa]s?|pedido\s+(feito|realizado)|acionad[oa]s?|acionei|acionamos|chamado\s+aberto|protocolo|a caminho)\b/i;
 const CONDICIONAL = /(^|[.,;!?]\s*)(se|caso)\s+(a\s+sra|o\s+sr|voc[eê]s?|j[aá]|algu[eé]m|houver|tiver|for|n[aã]o)\b/i;
@@ -54,11 +59,11 @@ const VOU_VERIFICAR = /\b(vou|irei|vamos|iremos)\s+(verificar|ver|checar|averigu
 const SO_AGRADECE = /^\W*(muito\s+)?(obrigad[oa]|ok\b|valeu|grat[oa]|perfeito|[oó]timo|agrade[cç]o|show|blz|beleza)/i;
 const MIDIA = /^\W*\[(imagem|v[ií]deo|foto|figurinha)\]/i;
 // devolve por que o trecho não serve de prova da entrega final ('' = serve)
-export function provaFraca(trecho, { tipo, duvida, daEquipe, textoMsg }) {
+export function provaFraca(trecho, { tipo, daEquipe, textoMsg }) {
   const t = String(trecho || '');
   if (daEquipe && MIDIA.test(String(textoMsg || t))) return '';            // foto ou vídeo do serviço mandado pela equipe
   const feitoS = FEITO_S.test(t), feito = feitoS || FEITO_C.test(t), promessa = PROMESSA.test(t);
-  if (duvida || tipo === 'informacao') return VOU_VERIFICAR.test(t) && !feito ? 'a mensagem citada promete verificar, não responde' : ''; // em dúvida, resposta no futuro ainda é resposta
+  if (tipo === 'informacao') return VOU_VERIFICAR.test(t) && !feito ? 'a mensagem citada promete verificar, não responde' : ''; // em dúvida, resposta no futuro ainda é resposta
   if (promessa && (!feito || CONDICIONAL.test(t))) return 'a mensagem citada fala do que ainda vai ser feito, não do que foi feito';
   if (!daEquipe) return SO_AGRADECE.test(t) && !feito ? 'agradecimento do morador não prova que o problema acabou' : '';
   if (tipo === 'servico') {
@@ -200,11 +205,13 @@ async function montar(ex, lote, antes, porId) {
   const assumiu = new Set();          // ocorrências em que a equipe assumiu providência (compromisso, técnico, agendamento, execução)
   const provaLeitura = new Map();     // ocorrência → trecho de prova já validado pela leitura (evento de resolução)
   const resolucoes = new Map();       // ocorrência → datas dos eventos de resolução/confirmação
+  const midiaEquipe = new Set();      // ocorrências em que a equipe mandou foto ou vídeo como execução/resolução do serviço
   const recentesDe = new Map();       // condomínio → ids das últimas mensagens do grupo mostradas
   const vistos = new Map();
   for (const e of evs) {
     const chave = `${e.ocorrencia}|${e.msg_id}`;
     if (e.de !== 'morador' && ['compromisso', 'encaminhamento_terceiro', 'agendamento', 'execucao', 'aguarda_aprovacao'].includes(e.tipo)) assumiu.add(e.ocorrencia);
+    if (e.de === 'equipe' && ['resolucao', 'execucao', 'atualizacao'].includes(e.tipo) && MIDIA.test(String(e.texto_msg || e.msg_texto || ''))) midiaEquipe.add(e.ocorrencia);
     if (['resolucao', 'confirmacao_morador'].includes(e.tipo)) {
       if (!resolucoes.has(e.ocorrencia)) resolucoes.set(e.ocorrencia, []);
       resolucoes.get(e.ocorrencia).push(new Date(e.quando));
@@ -253,7 +260,7 @@ async function montar(ex, lote, antes, porId) {
       `\n\nÚLTIMAS MENSAGENS DO GRUPO DESTE CONDOMÍNIO (contexto; podem tratar de outros assuntos):\n${recentes.length ? recentes.map((m) => `[${m.id}] ${fmtC(m.ts)} ${rotulo(m)}: ${limpo(m.text, 200)}`).join('\n') : '(nada nos últimos dias)'}`);
   }
   const entrada = `Agora: ${fmtC(new Date())}. ${partes.length > 1 ? `São ${partes.length} condomínios diferentes: não misture as conversas de um com as do outro.` : ''}\n\n${partes.join('\n\n')}`;
-  return { entrada, textos, linhasDe, cobrancas, assumiu, provaLeitura, resolucoes, recentesDe };
+  return { entrada, textos, linhasDe, cobrancas, assumiu, provaLeitura, resolucoes, midiaEquipe, recentesDe };
 }
 
 // Confere a prova: o trecho citado precisa existir, ao pé da letra, na mensagem citada, na linha do tempo da PRÓPRIA ocorrência ou nas
@@ -309,7 +316,7 @@ export async function executar({ ex, tudo = false, ids = null } = {}) {
   let chamadas = 0, falhas = 0;
   const feitas = new Set();
   const conferirLote = async (lote) => {
-    const { entrada, textos, linhasDe, cobrancas, assumiu, provaLeitura, resolucoes, recentesDe } = await montar(ex, lote, antes, porId);
+    const { entrada, textos, linhasDe, cobrancas, assumiu, provaLeitura, resolucoes, midiaEquipe, recentesDe } = await montar(ex, lote, antes, porId);
     const r = await gerarJSON(INSTR_CONF + refs, entrada, { tarefa: 'Apuração: conferência da resolução', pensar: true });
     chamadas++;
     for (const x of r?.itens || []) {
@@ -331,7 +338,9 @@ export async function executar({ ex, tudo = false, ids = null } = {}) {
         // cobrança depois da prova só derruba se ninguém resolveu nem confirmou depois dela
         const cobrDepois = prova ? cobr.filter((d) => d > new Date(prova.quando)) : [];
         const ultCobr = cobrDepois.length ? new Date(Math.max(...cobrDepois.map((d) => d.getTime()))) : null;
-        const fraca = prova && !semProvaPorTempo ? provaFraca(trecho, { tipo, duvida: o.pedido === 'duvida', daEquipe: prova.daEquipe, textoMsg: prova.texto }) : '';
+        let fraca = prova && !semProvaPorTempo ? provaFraca(trecho, { tipo, daEquipe: prova.daEquipe, textoMsg: prova.texto }) : '';
+        // o trecho escolhido agora não serve, mas a leitura já tinha um trecho literal de resolução que serve: vale esse
+        if (fraca && provaLeitura.has(o.id)) { const pl = provaLeitura.get(o.id); if (!provaFraca(pl.trecho, { tipo, daEquipe: pl.daEquipe, textoMsg: pl.texto })) { fraca = ''; prova = { quando: pl.quando, daEquipe: pl.daEquipe, texto: pl.texto }; trecho = limpo(pl.trecho, 160); } }
         const parecida = parecidaAbertaDepois(o, antes.itens);
         if (ultCobr && !(resolucoes.get(o.id) || []).some((d) => d > ultCobr)) { dec = 'pendente'; falta = falta || 'Dar retorno ao morador que voltou a cobrar'; motivo = `Morador voltou a cobrar depois. ${motivo}`.trim(); }
         else if (!prova && semProvaPorTempo && idade < PONTUAL_PASSOU) { dec = 'pendente'; falta = falta || 'Confirmar se a situação já passou'; } // recente: reconfere amanhã
@@ -342,6 +351,9 @@ export async function executar({ ex, tudo = false, ids = null } = {}) {
           else { dec = 'pendente'; motivo = `Ainda não há prova de que foi feito (${fraca}).`; } // sem "falta" própria: vale a que a leitura já tinha
           trecho = '';
         } else if (parecida) { dec = 'duvida'; motivo = `Há ocorrência parecida aberta depois (${parecida.id}: ${limpo(parecida.problema, 60)}). ${motivo}`.trim(); trecho = ''; }
+      } else if (dec === 'pendente' && jaFechada && midiaEquipe.has(o.id) && !cobr.some((d) => (resolucoes.get(o.id) || []).every((r) => d > r))) {
+        // a leitura deu como resolvida por foto ou vídeo da equipe e ninguém reclamou depois: a IA não vê a imagem, então não reabre sozinha
+        dec = 'duvida'; motivo = `A equipe mandou foto ou vídeo do serviço e a conferência não vê a imagem. ${motivo}`.trim();
       } else if (dec === 'sem_atuacao') {
         // dispensar sem prova só o que é fora da alçada, aviso ou sugestão; e nunca com morador cobrando sem resposta
         const ultEquipe = (linhasDe.get(o.id) || []).filter((l) => /^EQUIPE/.test(l.quem)).map((l) => new Date(l.quando)).pop();

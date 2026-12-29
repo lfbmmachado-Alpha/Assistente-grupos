@@ -193,13 +193,18 @@ export async function conferir(opts = {}) {
 }
 // Recalibragem: confere TODAS de uma vez e acerta a lista dos parabéns para a situação conferida. Não parabeniza em massa o que só mudou de
 // classe por causa do critério novo; quem voltou a pendente sai da lista e será parabenizado quando a entrega final acontecer de verdade.
-export async function recalibrar() {
+// Com { ids }, reconfere só essas e as acrescenta à lista se ficarem resolvidas (também sem parabéns retroativo).
+export async function recalibrar({ ids = null } = {}) {
   if (rodando) return { ocupado: true };
   rodando = true;
   try {
-    const r = await (await import('./conferencia.js')).executar({ ex: await execContinua(), tudo: true });
+    const r = await (await import('./conferencia.js')).executar({ ex: await execContinua(), ...(ids ? { ids } : { tudo: true }) });
     const d = await dados();
-    if (d) await setSetting('apuracao_parabenizadas', JSON.stringify(d.itens.filter((i) => i.classe === 'Resolvida').map((i) => i.id)));
+    if (d) {
+      const resolvidas = d.itens.filter((i) => i.classe === 'Resolvida').map((i) => i.id);
+      let vistas = []; try { vistas = JSON.parse(await getSetting('apuracao_parabenizadas', '[]')) || []; } catch {}
+      await setSetting('apuracao_parabenizadas', JSON.stringify(ids ? [...new Set([...vistas, ...resolvidas.filter((id) => ids.includes(id))])] : resolvidas));
+    }
     return r;
   } finally { rodando = false; }
 }
