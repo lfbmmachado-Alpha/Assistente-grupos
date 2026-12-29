@@ -388,6 +388,26 @@ export async function handleCommand(msg, suggestionGroup) {
           await sendDocument(msg.chatJid, pl.base64, pl.fileName, '📋 Apuração de pendências · uso restrito aos gestores');
           return true;
         }
+        if (sub === 'conferir' || sub === 'conferencia') {
+          const arg = normalize(args[1] || '');
+          if (/^(deslig|ligar|liga)/.test(arg)) {
+            const liga = !/^deslig/.test(arg);
+            await setSetting('apuracao_conferencia', liga ? 'sim' : 'nao');
+            await reply(liga ? '🔎 Conferência da resolução: *ligada*. Um chamado só fica como resolvido com prova da entrega final.' : '🔎 Conferência da resolução: *desligada*. Volta a valer só a leitura automática das mensagens (nada foi apagado).');
+            return true;
+          }
+          const num = Number(String(args[1] || '').replace(/\D/g, '')) || 0;
+          const opts = num ? { ids: [num] } : arg === 'tudo' || arg === 'todas' ? { tudo: true } : {};
+          await reply(num ? `🔎 Conferindo a ocorrência ${num}…` : opts.tudo ? '🔎 Conferindo todas as ocorrências… leva de 10 a 20 minutos. Aviso aqui.' : '🔎 Conferindo as ocorrências com mensagem nova…');
+          // "tudo" usa a recalibragem: confere todas e não dispara parabéns em massa pelo que só mudou de classe
+          (opts.tudo ? P.recalibrar() : P.conferir(opts)).then(async (r) => {
+            if (r.ocupado) { await reply('⏳ Há uma leitura ou conferência em andamento. Tente de novo em alguns minutos.'); return; }
+            const { resumoTexto } = await import('./conferencia.js');
+            if (num && r.conferidas) { const i = (await P.dados()).itens.find((x) => x.id === num); await reply(`🔎 *${num}* ${i.condominio} — ${i.problema}\n*${i.classe}*${i.falta ? `\nFalta: ${i.falta}` : ''}\n${i.justificativa}`); return; }
+            await reply(`🔎 *Conferência da resolução*\n${resumoTexto(r)}`);
+          }).catch((e) => reply(`⚠️ A conferência parou: ${e.message}`));
+          return true;
+        }
         if (sub === 'parabens' || sub === 'parabéns') {
           const liga = !/^(deslig|nao)/.test(normalize(args[1] || ''));
           await setSetting('apuracao_parabens', liga ? 'sim' : 'nao');

@@ -603,3 +603,38 @@ Responda só JSON: {"resolvidas":[1,2]}`, lote.map((i) => `id=${i.id}: ${i.probl
   if (!falhou) await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(`✅ *Apuração:* regra "já fez o que resolve = resolvido" aplicada. ${ids.size} ocorrência(s) passaram para Resolvida; ${d.itens.filter((i) => i.classe === 'Em execução regular').length - [...ids].filter((id) => d.itens.find((i) => i.id === id)?.classe === 'Em execução regular').length} seguem em execução porque ainda falta algo.`);
 }
+
+// 29/12/2026 15:28: "comprado não é resolvido" (ombrelone do Living). Recalibra a apuração inteira pela ENTREGA FINAL com prova:
+// desfaz a revisão em massa das 15h21 (critério amplo demais), registra as decisões do gestor e confere todas as ocorrências.
+export async function calibrar1229() {
+  const chave = 'calibrar_20261229';
+  if (await getSetting(chave)) return;
+  if (new Date() > new Date('2027-01-05T03:00:00Z')) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  const ex = await P.execContinua();
+  await setSetting('feitos_20261229', 'aposentado em 29/12: substituído pela conferência da resolução');
+  // 1) o que a revisão das 15h21 tiver marcado sai (a conferência decide de novo, com as mensagens e com prova)
+  await pool.query(`UPDATE aud_ocorrencias SET man_classe = NULL, man_nota = NULL, man_em = NULL WHERE exec = $1 AND man_nota = 'a equipe já fez o que resolve' AND id <> 1544`, [ex.id]);
+  // 2) decisões do gestor de hoje: 1544 resolvido (a empresa de limpeza já foi orientada); 1598 deixa de ficar travado em "em execução"
+  await pool.query(`UPDATE aud_ocorrencias SET man_classe = 'Resolvida', man_nota = 'empresa de limpeza já orientada; se repetir, abre novo chamado', man_falta = NULL, man_em = now() WHERE exec = $1 AND id = 1544`, [ex.id]);
+  await pool.query(`UPDATE aud_ocorrencias SET man_classe = NULL, man_nota = NULL, man_em = NULL WHERE exec = $1 AND id = 1598 AND man_classe = 'Em execução regular'`, [ex.id]);
+  //    os que o gestor disse hoje que AINDA ESTÃO PENDENTES ficam protegidos: a conferência só os fecha se a equipe der notícia depois da fala dele
+  const d0 = await P.dados();
+  const ACAO = ['Atendimento necessário', 'Providência pendente da Alpha', 'Retorno pendente ao morador'];
+  for (const [id, quando] of [[1405, '2026-12-29T14:29:00Z'], [1408, '2026-12-29T14:29:00Z'], [1444, '2026-12-29T14:29:00Z'], [1450, '2026-12-29T14:29:00Z'], [1529, '2026-12-29T14:29:00Z'],
+    [1584, '2026-12-29T14:29:00Z'], [1239, '2026-12-29T14:29:00Z'], [1407, '2026-12-29T15:13:00Z']]) {
+    const i = d0?.itens.find((x) => x.id === id);
+    if (!i || i.corrigida) continue;
+    await pool.query(`UPDATE aud_ocorrencias SET man_classe = $3, man_nota = COALESCE(man_nota, 'ainda pendente, segundo o gestor em 29/12'), man_em = $4 WHERE exec = $1 AND id = $2 AND man_classe IS NULL`,
+      [ex.id, id, ACAO.includes(i.classe) ? i.classe : 'Providência pendente da Alpha', quando]);
+  }
+  // 3) conferência completa (segura a trava da apuração; a leitura do horário espera e roda em seguida)
+  const r = await P.recalibrar();
+  if (r?.ocupado) { setTimeout(() => calibrar1229().catch((e) => console.error('[calibrar]', e.message)), 2 * 60 * 1000); return; }
+  if (!r.conferidas && r.falhas) { setTimeout(() => calibrar1229().catch((e) => console.error('[calibrar]', e.message)), 5 * 60 * 1000); return; } // IA fora do ar: tenta de novo
+  await setSetting(chave, new Date().toISOString());
+  const { resumoTexto } = await import('./conferencia.js');
+  await sendToSuggestionGroup(`🔎 *Apuração: conferência da resolução*\nAgora um chamado só fica como resolvido com prova da *entrega final* (comprar, orçar, agendar ou prometer não resolve), e não fica aberto quando a equipe já entregou.\n\n${resumoTexto(r, { max: 25 })}\n` +
+    `Os parabéns destas mudanças *não* foram enviados aos vistoriadores.\nPara corrigir alguma: *!apuracao corrigir <número> resolvida* (ou *pendente*). Para conferir uma de novo: *!apuracao conferir <número>*.`);
+}

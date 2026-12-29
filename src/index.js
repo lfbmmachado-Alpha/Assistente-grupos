@@ -9,7 +9,7 @@ import { initDemandas, analisarPendencias, rodarPendencias } from './demandas.js
 import { initSugestoes } from './sugestoes.js';
 import { rodarAnaliseSemanal } from './atendimento.js';
 import { rodarDiario } from './diario.js';
-import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, limpeza1212, limpeza1214, trocarResponsaveis1209, reverVacuo1209, quadro1218, quadro1218b, reenviarCobranca1218, reenviarSemana1226, quadro1229, apuracao2h1229, releituraEquipe1229, apuracaoResposta1229, areas1229, leituraPedida1229, apontamentos1229, pauta1229, ametista1229, ajuste1229, ajuste1213, feitos1229, portador1220 } from './revisao.js';
+import { revisaoPontual, correcaoLeituras1209, limparEditais1209, limpeza1211, limpeza1212, limpeza1214, trocarResponsaveis1209, reverVacuo1209, quadro1218, quadro1218b, reenviarCobranca1218, reenviarSemana1226, quadro1229, apuracao2h1229, releituraEquipe1229, apuracaoResposta1229, areas1229, leituraPedida1229, apontamentos1229, pauta1229, ametista1229, ajuste1229, ajuste1213, calibrar1229, portador1220 } from './revisao.js';
 import { initEstudo, verificarEstudos } from './estudo.js';
 import { revisarTudo } from './pendencias.js';
 
@@ -159,7 +159,7 @@ setTimeout(() => apuracao2h1229().catch((e) => console.error('[apuração 2h]', 
   setTimeout(() => ametista1229().catch((e) => console.error('[ametista]', e.message)), 50 * 1000);
   setTimeout(() => ajuste1229().catch((e) => console.error('[ajuste]', e.message)), 100 * 1000);
   setTimeout(() => ajuste1213().catch((e) => console.error('[ajuste]', e.message)), 130 * 1000);
-  setTimeout(() => feitos1229().catch((e) => console.error('[feitos]', e.message)), 40 * 1000);
+  setTimeout(() => calibrar1229().catch((e) => console.error('[calibrar]', e.message)), 40 * 1000);
 setTimeout(() => trocarResponsaveis1209().catch((e) => console.error('[quadro]', e.message)), 100 * 1000);
 setTimeout(() => reverVacuo1209().catch((e) => console.error('[vácuo]', e.message)), 4 * 60 * 1000);
 

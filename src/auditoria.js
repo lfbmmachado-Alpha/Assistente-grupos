@@ -41,6 +41,9 @@ export async function initAuditoria() {
   for (const c of ['ja_realizado TEXT', 'retorno_morador BOOLEAN', 'res_contexto TEXT', 'res_contexto_em TIMESTAMPTZ', 'confianca TEXT', 'gravidade TEXT',
     'area TEXT', 'man_area TEXT', 'pedido TEXT', 'man_pedido TEXT', 'man_falta TEXT', 'assembleia TEXT', 'man_assembleia TEXT', 'man_classe TEXT', 'man_gravidade TEXT', 'man_nota TEXT', 'man_em TIMESTAMPTZ']) // man_* = correção feita pelo gestor (vale sobre a leitura da IA)
     await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
+  // conferência da resolução (29/12/2026): ver_* = segunda leitura, "a entrega final aconteceu?" (ver conferencia.js). Só acrescenta colunas.
+  for (const c of ['ver_decisao TEXT', 'ver_tipo TEXT', 'ver_entrega TEXT', 'ver_evidencia TEXT', 'ver_falta TEXT', 'ver_depende TEXT', 'ver_motivo TEXT', 'ver_em TIMESTAMPTZ', 'ver_ult_ev INT'])
+    await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
 }
 
 // ---------- regras fixas (não dependem da IA) ----------

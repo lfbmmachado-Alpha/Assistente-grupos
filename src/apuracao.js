@@ -35,7 +35,7 @@ LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulári
    (dele ou de OUTRO funcionário) entrega exatamente isso, o compromisso está CUMPRIDO: gere o evento de retorno ("atualizacao", "resposta" ou
    "resolucao") nessa mensagem seguinte.
 2) RESOLUÇÃO PELO CONTEXTO: não exija mensagem formal de encerramento. Serviço executado e depois confirmado por vistoria ("portão de cima ok"),
-   foto/vídeo do serviço, ou morador que segue a conversa satisfeito = resolvido. Quando concluir isso SEM uma mensagem que diga "resolvido",
+   foto/vídeo do serviço pronto, ou morador que confirma que o problema acabou = resolvido. Quando concluir isso SEM uma mensagem que diga "resolvido",
    informe em "estado" resolvida_pelo_contexto = 1 frase com a evidência. Ausência de novas reclamações, SOZINHA, NÃO é resolução.
    Nunca use uma mensagem isolada para invalidar uma resolução que o conjunto da conversa sustenta.
 3) RESPONSABILIDADE EFETIVA DA GESTÃO: assunto resolvido entre os próprios moradores em seguida (alguém trancou a grade e o vizinho já explicou
@@ -64,10 +64,17 @@ No JSON, cada item de "estado" passa a ter:
    - Morador que só avisa algo ou pede compreensão (ex.: vai fazer mudança) não abre ocorrência; só há atendimento se ele pedir ajuda.
    - Situação pontual que já passou (mudança, portão aberto naquele momento) e depois houve visita da equipe ou nada mais foi dito: informe
      resolvida_pelo_contexto ou sem_atuacao, não deixe como atendimento necessário.
-   - JÁ FEZ O QUE RESOLVE = RESOLVIDO: quando a equipe executou a providência que cabia a ela (orientou o prestador, enviou o que foi pedido,
-     fez o reparo, respondeu a dúvida), informe resolvida_pelo_contexto, sem esperar confirmação do morador, mesmo que diga que vai acompanhar.
-     Fica aberta só se algo ainda falta ser feito (promessa, visita ou envio pendente, terceiro que ainda não executou).
-   - Se o mesmo problema voltar depois de resolvido, abra uma NOVA ocorrência; não reabra a antiga.
+   - RESOLVIDA = ENTREGA FINAL FEITA, nem antes nem depois disso:
+     · serviço, conserto, troca, instalação, compra de item, limpeza, dedetização: só quando EXECUTADO, INSTALADO ou ENTREGUE. Comprar ou
+       autorizar a compra, pedir orçamento, agendar, acionar técnico, vistoriar ou prometer são ETAPAS: gere "execucao", "agendamento",
+       "encaminhamento_terceiro" ou "compromisso", nunca "resolucao" (ex.: ombrelone comprado mas não instalado continua pendente);
+     · conduta ou rotina de pessoas (limpeza deixou a porta aberta, plantas sem rega, barulho, objeto em lugar indevido): resolvida quando a
+       equipe ORIENTOU ou NOTIFICOU o responsável, ou enviou o comunicado — sem esperar confirmação, mesmo dizendo que vai acompanhar;
+     · dúvida, pedido de informação ou de documento: resolvida quando a resposta foi dada ou o documento enviado.
+   - Agradecimento do morador a uma promessa ou a uma resposta ("obrigada", "ok, aguardo") NÃO é "confirmacao_morador": só confirma quem diz
+     que o problema acabou.
+   - Se o MESMO problema acontecer de novo depois de realmente resolvido, abra uma NOVA ocorrência. Mas cobrança de algo prometido e ainda não
+     entregue ("e o ombrelone?") é "cobranca" na ocorrência antiga, que continua aberta.
    - Problema só numa unidade (os demais dizem que nunca tiveram, ou o próprio morador informa que é interno) = sem_atuacao.
    - Problema no uso de alarme, portão ou equipamento relatado por morador, mesmo à noite, abre ocorrência: falta auxiliar e orientar.
    - No condomínio Renascença o portão de garagem é INDIVIDUAL de cada apartamento: não é responsabilidade direta do condomínio.`;
@@ -113,6 +120,7 @@ export async function atualizar() {
     const tot = { condominios: 0, mensagens: 0, chamadas: 0, falhas: 0 };
     const refs = await referenciasDoGestor(ex.id);
     const espera = Math.max(0, Number(await getSetting('apuracao_espera_min', '20')) || 0) * 60000;
+    const usarConf = (await getSetting('apuracao_conferencia', 'sim')) !== 'nao';
     for (const c of await condominios()) {
       if (fora.some((k) => c.condo_key === k || c.condo_key.startsWith(k + ' '))) continue; // condomínio que saiu da carteira
       const de = new Date(Math.max(INICIO.getTime(), cursor[c.condo_key] ? new Date(cursor[c.condo_key]).getTime() : 0));
@@ -136,11 +144,13 @@ export async function atualizar() {
           [c.chats, lote[0].ts, new Date(new Date(lote[0].ts).getTime() - 3 * DIA)])).rows.filter((m) => m.id !== lote[0].id).reverse();
         await marcarEquipe(antes);
         const limite = new Date(new Date(lote[0].ts).getTime() - 3 * DIA);
-        const abertas = (await q(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND condo_key = $2 AND COALESCE(necessidade, 'sim') <> 'nao'
-          AND (NOT (status = ANY($4)) OR resolvida_em > $3) ORDER BY id`, [ex.id, c.condo_key, limite, FECHADOS])).rows;
+        // abertas = as que ainda esperam a entrega final (pela conferência, quando ela vale; senão pelos eventos) + as fechadas há menos de 3 dias
+        const abertas = (await q(`SELECT o.*, (SELECT MAX(e.id) FROM aud_eventos e WHERE e.exec = o.exec AND e.ocorrencia = o.id) AS max_ev FROM aud_ocorrencias o
+          WHERE o.exec = $1 AND o.condo_key = $2 AND COALESCE(o.necessidade, 'sim') <> 'nao' ORDER BY o.id`, [ex.id, c.condo_key])).rows
+          .map((o) => ({ ...o, sit: situacaoLeitura(o, usarConf) })).filter((o) => o.sit.aberta || (o.sit.em && new Date(o.sit.em) > limite));
         const linha = (m) => `[${m.id}] ${fmtC(m.ts)} ${rotulo(m)}: ${String(m.text).replace(/\s+/g, ' ').slice(0, 400)}`;
         const entrada = `Condomínio: ${c.nome}.\n\nOCORRÊNCIAS ABERTAS:\n` +
-          (abertas.length ? abertas.map((o) => `id=${o.id} [${STATUS[o.status] || o.status}] aberta ${fmtC(o.aberta_em)} por ${o.aberta_por || '?'}: ${o.titulo}${o.ja_realizado ? ` · já feito: ${o.ja_realizado}` : ''}${o.proxima_acao ? ` · falta: ${o.proxima_acao}` : ''}`).join('\n') : '(nenhuma)') +
+          (abertas.length ? abertas.map((o) => `id=${o.id} [${o.sit.rotulo}] aberta ${fmtC(o.aberta_em)} por ${o.aberta_por || '?'}: ${o.titulo}${o.ja_realizado ? ` · já feito: ${o.ja_realizado}` : ''}${o.sit.falta ? ` · falta: ${o.sit.falta}` : ''}`).join('\n') : '(nenhuma)') +
           `\n\nCONTEXTO ANTERIOR (já analisado; não gere eventos):\n${antes.length ? antes.map(linha).join('\n') : '(nada)'}` +
           `\n\nMENSAGENS NOVAS:\n${lote.map(linha).join('\n')}`;
         let r = null;
@@ -154,8 +164,43 @@ export async function atualizar() {
       }
     }
     await classificarAreas(ex.id);
+    // conferência da resolução: só as ocorrências que receberam mensagem nova (e as que nunca foram conferidas)
+    if (usarConf) {
+      try { const r = await (await import('./conferencia.js')).executar({ ex }); tot.conferidas = r.conferidas; tot.reabertas = r.reabertas.length; tot.resolvidas_conf = r.resolvidas.length; if (r.falhas) tot.falhas_conf = r.falhas; }
+      catch (e) { console.error('[conferência]', e.message); }
+    }
     await q(`UPDATE aud_execucoes SET terminada = now() WHERE id = $1`, [ex.id]);
     return tot;
+  } finally { rodando = false; }
+}
+
+// situação de cada ocorrência para a leitura das mensagens novas: a conferência, quando vale (nenhuma mensagem depois dela), fala mais alto
+// que os eventos. "Reaberta" continua na lista para as cobranças caírem nela; "resolvida na conferência" sai da lista depois de 3 dias.
+function situacaoLeitura(o, usarConf) {
+  const v = usarConf && o.ver_em && (o.ver_ult_ev || 0) >= (o.max_ev || 0) ? o.ver_decisao : null;
+  const fechada = FECHADOS.includes(o.status);
+  if (v === 'pendente' && fechada) return { aberta: true, rotulo: 'Pendente: a entrega final ainda não aconteceu', falta: o.ver_falta || '' };
+  if ((v === 'resolvida' || v === 'sem_atuacao') && !fechada) return { aberta: false, em: o.ver_em, rotulo: 'Resolvido', falta: '' };
+  return { aberta: !fechada, em: o.resolvida_em, rotulo: STATUS[o.status] || o.status, falta: (v === 'pendente' && o.ver_falta) || o.proxima_acao || '' };
+}
+
+// Conferência da resolução a pedido (!apuracao conferir): { tudo: true } confere todas; { ids: [n] } só essas; sem opções, as que mudaram.
+export async function conferir(opts = {}) {
+  if (rodando) return { ocupado: true };
+  rodando = true;
+  try { return await (await import('./conferencia.js')).executar({ ...opts, ex: await execContinua() }); }
+  finally { rodando = false; }
+}
+// Recalibragem: confere TODAS de uma vez e acerta a lista dos parabéns para a situação conferida. Não parabeniza em massa o que só mudou de
+// classe por causa do critério novo; quem voltou a pendente sai da lista e será parabenizado quando a entrega final acontecer de verdade.
+export async function recalibrar() {
+  if (rodando) return { ocupado: true };
+  rodando = true;
+  try {
+    const r = await (await import('./conferencia.js')).executar({ ex: await execContinua(), tudo: true });
+    const d = await dados();
+    if (d) await setSetting('apuracao_parabenizadas', JSON.stringify(d.itens.filter((i) => i.classe === 'Resolvida').map((i) => i.id)));
+    return r;
   } finally { rodando = false; }
 }
 
@@ -276,33 +321,64 @@ export async function dados() {
   const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1 ORDER BY quando, id`, [ex.id])).rows;
   const porOc = new Map();
   for (const e of evs) { if (!porOc.has(e.ocorrencia)) porOc.set(e.ocorrencia, []); porOc.get(e.ocorrencia).push(e); }
+  const usarConf = (await getSetting('apuracao_conferencia', 'sim')) !== 'nao';
   const itens = ocs.map((o) => {
     const l = porOc.get(o.id) || [];
     let c = classificar(o, l, agora);
+    const leitura = c.classe; // o que os eventos dizem, antes da conferência e da correção do gestor
+    // CONFERÊNCIA DA RESOLUÇÃO (entrega final com prova): vale enquanto não chega mensagem nova na ocorrência; aí é conferida de novo
+    const v = usarConf && o.ver_em && leitura !== 'Sem necessidade de atuação' && (o.ver_ult_ev || 0) >= l.reduce((m, e) => Math.max(m, e.id), 0) ? o : null;
+    let conf = '';
+    if (v) {
+      if (v.ver_decisao === 'resolvida') { c = { classe: 'Resolvida', atraso: false, negligenciada: false }; conf = leitura === 'Resolvida' ? 'confirmada' : 'resolvida'; }
+      else if (v.ver_decisao === 'sem_atuacao') {
+        if (leitura === 'Resolvida') conf = 'confirmada';
+        else { c = { classe: 'Sem necessidade de atuação', atraso: false, negligenciada: false }; conf = 'sem_atuacao'; }
+      } else if (v.ver_decisao === 'pendente') {
+        conf = leitura === 'Resolvida' ? 'reaberta' : 'pendente';
+        // os eventos davam como resolvida (ou sem informação), mas a entrega final não aconteceu: volta a contar prazo pela última notícia da equipe
+        if (['Resolvida', 'Informações insuficientes'].includes(leitura)) {
+          const semEquipe = !l.some((e) => e.de === 'equipe');
+          c = classificar({ ...o, status: semEquipe ? 'sem_atendimento' : ({ terceiros: 'aguardando_terceiros', morador: 'aguardando_terceiros', aprovacao: 'aguardando_aprovacao' }[v.ver_depende] || 'em_execucao') }, l, agora);
+        }
+      } else if (v.ver_decisao === 'duvida') conf = 'duvida';
+    }
     // correção do gestor: vale até um morador voltar a reclamar depois dela (aí a ocorrência reabre para nova leitura)
     const reabriu = o.man_em && l.some((e) => e.de === 'morador' && ['reforco', 'cobranca'].includes(e.tipo) && new Date(e.quando) > new Date(o.man_em));
     const resolveuDepois = !['Resolvida', 'Sem necessidade de atuação'].includes(o.man_classe) && o.status === 'resolvido' && o.resolvida_em && new Date(o.resolvida_em) > new Date(o.man_em);
     const aberto = !['Resolvida', 'Sem necessidade de atuação'].includes(o.man_classe);
     const respondeuDepois = ACAO.includes(o.man_classe) && l.some((e) => e.de === 'equipe' && new Date(e.quando) > new Date(o.man_em));
     const venceu = o.man_classe === 'Em execução regular' && diasUteis(o.man_em, agora) > 3;
-    const manual = o.man_em && !reabriu && !(aberto && (resolveuDepois || respondeuDepois || venceu));
+    // decisão "em aberto" do gestor também cede quando a equipe dá notícia DEPOIS dela e a conferência acha a prova da entrega final
+    const confResolveuDepois = v?.ver_decisao === 'resolvida' && l.some((e) => e.de === 'equipe' && new Date(e.quando) > new Date(o.man_em));
+    const manual = o.man_em && !reabriu && !(aberto && (resolveuDepois || respondeuDepois || venceu || confResolveuDepois));
     if (manual && o.man_classe) c = { classe: o.man_classe, atraso: ACAO.includes(o.man_classe) ? c.atraso : false, negligenciada: ACAO.includes(o.man_classe) ? c.negligenciada : false };
     const ult = l[l.length - 1];
-    const desde = o.desde || o.aberta_em;
+    const ultEquipe = [...l].reverse().find((e) => e.de === 'equipe');
+    const desde = o.desde || (conf === 'reaberta' && !manual && ultEquipe?.quando) || o.aberta_em;
+    const confVale = !!conf && !manual;
+    const motivoConf = String(o.ver_motivo || '').trim();
+    const prova = o.ver_evidencia ? ` — “${o.ver_evidencia}”` : '';
+    const textoConf = !confVale ? '' : ({ confirmada: `Resolvida (conferida): ${motivoConf}${prova}`, resolvida: `Resolvida na conferência: ${motivoConf}${prova}`,
+      reaberta: `Reaberta na conferência: ${motivoConf}`, sem_atuacao: `Sem atuação (conferência): ${motivoConf}`, duvida: `Validar: ${motivoConf}` }[conf] || '');
+    const faltaConf = confVale && v?.ver_decisao === 'pendente' ? String(v.ver_falta || '').trim() : '';
+    const fechada = ['Resolvida', 'Sem necessidade de atuação'].includes(c.classe);
     return { id: o.id, condo_key: o.condo_key, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
       gravidade: (manual && o.man_gravidade) || o.gravidade || (o.urgencia === 'urgente' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
-      ja_realizado: o.ja_realizado || '', falta: o.man_falta && c.classe !== 'Resolvida' ? o.man_falta : ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
+      ja_realizado: o.ja_realizado || '', falta: fechada ? '' : o.man_falta ? o.man_falta : ACAO.includes(c.classe) ? (faltaConf || o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (faltaConf || o.proxima_acao || ''),
       area: nomeTipo(o.man_area || o.area, o.man_pedido || o.pedido),
       pauta: o.man_assembleia === '-' ? '' : (o.man_assembleia || (c.classe === 'Sem necessidade de atuação' ? '' : o.assembleia) || ''), pauta_origem: o.man_assembleia ? 'Gestor' : 'Sugestão da leitura', por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
       aberta_em: o.aberta_em, corrigido_em: o.man_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
-      justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || '')),
-      confianca: manual ? 'alta' : (o.confianca || 'media'), validar: manual ? '' : (o.validar || ''), corrigida: !!manual,
+      justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (textoConf || (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || ''))),
+      confianca: manual ? 'alta' : confVale && !['duvida', 'pendente'].includes(conf) ? 'alta' : (o.confianca || 'media'),
+      validar: manual ? '' : confVale ? (conf === 'duvida' ? (motivoConf || 'as mensagens não permitem decidir') : '') : (o.validar || ''), corrigida: !!manual,
+      leitura, conf: confVale ? conf : '', conferida: confVale && conf !== 'duvida', entrega_final: confVale ? (o.ver_entrega || '') : '',
       resolvida_em: o.resolvida_em, resolvido_por: o.resolvido_por || '', status: STATUS[o.status] || o.status, origem: o.origem || '',
       ultima: ult ? `${dmh(ult.quando)} ${ult.autor}: ${ult.msg_texto || ult.texto || ''}`.slice(0, 220) : '',
       evidencias: l.slice(-4).map((e) => `${dmh(e.quando)} ${e.autor} [${e.tipo}]`).join(' · ') };
   });
   const cont = Object.fromEntries(CLASSES.map((k) => [k, itens.filter((i) => i.classe === k).length]));
-  return { ex, agora, itens, cont, atualizada: ex.terminada, validar: itens.filter((i) => i.validar || i.confianca === 'baixa').length };
+  return { ex, agora, itens, cont, atualizada: ex.terminada, conferencia: usarConf, validar: itens.filter((i) => i.validar || i.confianca === 'baixa').length };
 }
 
 // ---------- página (link privado) ----------
@@ -381,7 +457,7 @@ export async function planilha() {
   const lin = (i) => ({ id_ocorrencia: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classificacao: i.classe, em_atraso: i.atraso ? 'sim' : 'não', sem_acompanhamento: i.negligenciada ? 'sim' : 'não',
     gravidade: i.gravidade, ja_realizado: i.ja_realizado, providencia_pendente: i.falta, area: i.area, responsavel_proxima_acao: i.por_quem, retorno_ao_morador: i.retorno_morador ? 'sim' : 'não', aberta_em: iso(i.aberta_em),
     parada_desde: iso(i.desde), dias_uteis_parado: i.dias_uteis_parado, moradores: i.reclamantes, cobrancas: i.cobrancas, justificativa: i.justificativa, evidencias: i.evidencias, ultima_mensagem: i.ultima,
-    confianca: i.confianca, validar: i.validar, situacao_dos_eventos: i.status, resolvida_em: iso(i.resolvida_em), resolvido_por: i.resolvido_por });
+    confianca: i.confianca, validar: i.validar, situacao_dos_eventos: i.status, conferencia: i.conf, entrega_final: i.entrega_final, resolvida_em: iso(i.resolvida_em), resolvido_por: i.resolvido_por });
   const js = (n, l) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(l.length ? l.map(lin) : [{ aviso: 'sem dados' }]), n);
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Apuração de pendências — desde 21/12/2026'], [`Atualizada em ${iso(d.atualizada || d.agora)}`], [''],
     ['Ambiente separado: nenhuma ficha, regra ou resposta da Ana é alterada. Proposta para conferência, sem notas.'], [''], ['Classificação', 'Ocorrências'], ...CLASSES.map((k) => [k, d.cont[k]])]), 'Resumo');
@@ -425,7 +501,8 @@ export async function parabens(agora = new Date()) {
   try {
     const d = await dados();
     if (!d) return 0;
-    const resolvidas = d.itens.filter((i) => i.classe === 'Resolvida');
+    // com a conferência ligada, só parabeniza resolução conferida (prova da entrega final) ou decidida pelo gestor
+    const resolvidas = d.itens.filter((i) => i.classe === 'Resolvida' && (!d.conferencia || i.conferida || i.corrigida));
     let vistas = null; try { vistas = JSON.parse(await getSetting('apuracao_parabenizadas', 'null')); } catch {}
     const dia = (x) => (x ? br(x).toISOString().slice(0, 10) : '');
     // primeira vez: o histórico não recebe parabéns, só o que foi resolvido hoje
@@ -464,6 +541,7 @@ export async function rodarApuracao() {
     const [a, b] = hh.split(':').map(Number);
     const alvo = a * 60 + (b || 0);
     if (min >= alvo && min < alvo + 45 && (await getSetting('apuracao_ult')) !== `${dia} ${hh}`) {
+      if (rodando) return; // conferência ou leitura em andamento: tenta de novo no próximo minuto, sem perder o horário
       await setSetting('apuracao_ult', `${dia} ${hh}`);
       const r = await atualizar();
       console.log('[apuração]', hh, JSON.stringify(r));
