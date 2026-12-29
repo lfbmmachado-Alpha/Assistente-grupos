@@ -391,10 +391,10 @@ export async function handleCommand(msg, suggestionGroup) {
         if (sub === 'link') { await reply(`Relação de pendências (link privado, não repasse): ${await P.link()}`); return true; }
         if (sub === 'corrigir' || sub === 'correcao' || sub === 'ajustar') {
           const num = String(args[1] || '').replace(/\D/g, '');
-          if (!num) { await reply('Use: *!apuracao corrigir <número> <o quê> [motivo]*\nO número é o da coluna # da aba Apuração.\n\nO que pode corrigir:\n• gravidade baixa | média | alta\n• administrativo | operacional\n• sem atuação (não é assunto da gestão)\n• resolvida\n• providência (pendente da Alpha) · retorno (pendente ao morador) · andamento · terceiros · aprovação\n• desfazer\n\nExemplos:\n!apuracao corrigir 1240 gravidade baixa\n!apuracao corrigir 1240 sem atuação era o controle da moradora\n!apuracao corrigir 1251 resolvida o técnico esteve ontem'); return true; }
+          if (!num) { await reply('Use: *!apuracao corrigir <número> <o quê> [motivo]*\nO número é o da coluna # da aba Apuração.\n\nO que pode corrigir:\n• gravidade baixa | média | alta\n• administrativo | operacional\n• dúvida | chamado\n• sem atuação (não é assunto da gestão)\n• resolvida\n• providência (pendente da Alpha) · retorno (pendente ao morador) · andamento · terceiros · aprovação\n• desfazer\n\nExemplos:\n!apuracao corrigir 1240 gravidade baixa\n!apuracao corrigir 1240 sem atuação era o controle da moradora\n!apuracao corrigir 1251 resolvida o técnico esteve ontem'); return true; }
           const c = await P.corrigir(num, args.slice(2).join(' '));
           if (c.erro) { await reply(`⚠️ ${c.erro}`); return true; }
-          await reply(c.area ? `✅ Ocorrência ${num} (${c.o.condo_nome}: ${c.o.titulo}): área *${c.area}*.` : c.desfeito ? `↩️ Correção desfeita na ocorrência ${num} (${c.o.condo_nome}: ${c.o.titulo}). Volta a valer a leitura automática.`
+          await reply(c.area ? `✅ Ocorrência ${num} (${c.o.condo_nome}: ${c.o.titulo}): *${c.area}*.` : c.desfeito ? `↩️ Correção desfeita na ocorrência ${num} (${c.o.condo_nome}: ${c.o.titulo}). Volta a valer a leitura automática.`
             : `✅ Ocorrência ${num} (${c.o.condo_nome}: ${c.o.titulo}) corrigida: ${[c.classe, c.grav ? `gravidade ${c.grav}` : ''].filter(Boolean).join(' · ')}${c.nota ? `\nMotivo: ${c.nota}` : ''}\nA planilha mostra em até 10 minutos, e a correção passa a servir de referência para casos parecidos.`);
           return true;
         }

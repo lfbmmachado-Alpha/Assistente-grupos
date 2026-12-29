@@ -425,3 +425,49 @@ export async function leituraPedida1229() {
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(`🔄 *Apuração:* leitura pedida feita. ${r.mensagens} mensagem(ns) nova(s) em ${r.condominios} condomínio(s)${r.em_espera ? `; ${r.em_espera} de morador aguardando a conversa terminar` : ''}${r.falhas ? `; ${r.falhas} falha(s)` : ''}. A aba atualiza em até 10 minutos.`);
 }
+
+// 29/12/2026: apontamentos do Luiz sobre a apuração (vale como correção do gestor) + diagnóstico temporário do 1451 e do Ametista.
+export async function apontamentos1229() {
+  const chave = 'apontamentos_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  await P.classificarAreas();
+  const d = await P.dados();
+  const ACAO = ['Atendimento necessário', 'Providência pendente da Alpha', 'Retorno pendente ao morador'];
+  // [id, área, pedido, providência, encerramento]
+  const lista = [
+    [1401, 'operacional', 'chamado', null, 'Resolvida', 'mudança já acabou e o Carlos esteve no condomínio depois'],
+    [1405, 'administrativo', 'duvida', 'Administrativo responder a dúvida sobre o fundo de reserva', null],
+    [1408, 'operacional', 'chamado', 'Criar carta aos vizinhos e avisar no grupo', null],
+    [1444, 'administrativo', 'duvida', 'Chamar no particular e ensinar', null],
+    [1450, 'administrativo', 'chamado', 'Enviar e-mail e WhatsApp à construtora e dar ciência ao grupo; atualizar a cada 10 dias', null],
+    [1523, 'operacional', 'chamado', null, 'Resolvida', 'situação já passou; no Renascença o portão é individual de cada apartamento'],
+    [1529, 'operacional', 'chamado', 'Fazer a verificação', null],
+    [1550, 'operacional', null, null, 'Sem necessidade de atuação', 'não é pendência'],
+    [1584, 'operacional', 'chamado', null, null],
+    [1594, 'administrativo', 'duvida', null, null],
+    [1598, 'ambos', 'chamado', null, null],
+    [1239, null, 'chamado', 'Fazer o envio pendente', null],
+  ];
+  let n = 0; const sumidos = [];
+  for (const [id, area, pedido, falta, encerra, motivo] of lista) {
+    const i = d.itens.find((x) => x.id === id);
+    if (!i) { sumidos.push(id); continue; }
+    const classe = encerra || (ACAO.includes(i.classe) ? null : 'Providência pendente da Alpha');
+    await pool.query(`UPDATE aud_ocorrencias SET man_area = COALESCE($2, man_area), man_pedido = COALESCE($3, man_pedido), man_falta = COALESCE($4, man_falta),
+      man_classe = COALESCE($5, man_classe), man_nota = COALESCE($6, man_nota), man_em = CASE WHEN $5::text IS NULL THEN man_em ELSE now() END WHERE id = $1`,
+    [id, area, pedido, falta, classe, motivo || null]);
+    n++;
+  }
+  if (d.itens.some((x) => x.id === 1450)) {
+    await setSetting('apuracao_lembretes', JSON.stringify([{ oc: 1450, cada: 10, proximo: '2027-01-08', texto: 'AVCB: enviar atualização à construtora (e-mail e WhatsApp) e dar ciência ao grupo do condomínio.' }]));
+  }
+  // diagnóstico: como o sistema leu as mensagens desses dois momentos
+  const { daAlpha } = await import('./demandas.js');
+  const trecho = async (nome, de, ate) => (await pool.query(`SELECT m.ts, m.author_name, m.from_me, m.kind, m.text, m.author_jid, m.id FROM messages m JOIN chats c ON c.jid = m.chat_jid WHERE (c.condo_name ILIKE $1 OR c.name ILIKE $1) AND m.ts >= $2 AND m.ts <= $3 ORDER BY m.ts LIMIT 25`, [`%${nome}%`, de, ate])).rows;
+  const linhas = async (rows) => { await P.marcarEquipe(rows); return rows.map((m) => `${new Date(m.ts.getTime() - 3 * 3600000).toISOString().slice(5, 16)} «${m.author_name}» ${m.kind} ${daAlpha(m) ? 'EQUIPE' : 'MORADOR'}: ${String(m.text || '(sem texto)').replace(/\s+/g, ' ').slice(0, 90)}`).join(' ‖ '); };
+  await setSetting('apuracao_diag', JSON.stringify({ 1451: await linhas(await trecho('mont alto', '2026-12-23T18:00:00Z', '2026-12-23T23:59:00Z')), 1598: await linhas(await trecho('ametista', '2026-12-28T21:00:00Z', '2026-12-29T00:30:00Z')) }));
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(`📝 *Apuração:* ${n} apontamento(s) aplicados${sumidos.length ? ` (não achei: ${sumidos.join(', ')})` : ''}. Coluna *Tipo*: chamado ou dúvida, administrativo ou operacional.`);
+}

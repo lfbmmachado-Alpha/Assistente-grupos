@@ -39,7 +39,7 @@ export async function initAuditoria() {
   for (const c of ['natureza TEXT', 'evidencia TEXT', 'msg_texto TEXT']) await q(`ALTER TABLE aud_eventos ADD COLUMN IF NOT EXISTS ${c}`);
   // apuração contínua (21/12/2026): leitura pelo contexto
   for (const c of ['ja_realizado TEXT', 'retorno_morador BOOLEAN', 'res_contexto TEXT', 'res_contexto_em TIMESTAMPTZ', 'confianca TEXT', 'gravidade TEXT',
-    'area TEXT', 'man_area TEXT', 'man_classe TEXT', 'man_gravidade TEXT', 'man_nota TEXT', 'man_em TIMESTAMPTZ']) // man_* = correção feita pelo gestor (vale sobre a leitura da IA)
+    'area TEXT', 'man_area TEXT', 'pedido TEXT', 'man_pedido TEXT', 'man_falta TEXT', 'man_classe TEXT', 'man_gravidade TEXT', 'man_nota TEXT', 'man_em TIMESTAMPTZ']) // man_* = correção feita pelo gestor (vale sobre a leitura da IA)
     await q(`ALTER TABLE aud_ocorrencias ADD COLUMN IF NOT EXISTS ${c}`);
 }
 
@@ -317,13 +317,13 @@ async function recalcular(exec, id, est, agoraLote) {
   await q(`UPDATE aud_ocorrencias SET status = $2, primeira_resposta_em = $3, respondido_por = $4, resolvida_em = $5, resolvido_por = $6, reclamantes = $7,
       cobrancas = $8, proxima_acao = CASE WHEN $9 THEN COALESCE($10, proxima_acao) ELSE NULL END, info_insuficiente = $11, acao_de = $12, desde = $13,
       validar = $14, ia_respondeu_em = $15, reforcos = $16, reaberta = $17, res_contexto = $18, res_contexto_em = $19,
-      ja_realizado = COALESCE($20, ja_realizado), retorno_morador = COALESCE($21, retorno_morador), confianca = COALESCE($22, confianca), gravidade = COALESCE($23, gravidade), area = COALESCE($24, area) WHERE id = $1`,
+      ja_realizado = COALESCE($20, ja_realizado), retorno_morador = COALESCE($21, retorno_morador), confianca = COALESCE($22, confianca), gravidade = COALESCE($23, gravidade), area = COALESCE($24, area), pedido = COALESCE($25, pedido) WHERE id = $1`,
   [id, status, prim?.quando || null, prim?.autor || null, status === 'resolvido' ? (porContexto ? resCtxEm : res?.quando) : null, status === 'resolvido' ? (porContexto ? 'contexto' : (resEquipe?.autor || res?.autor)) : null, reclamantes,
     evs.filter((e) => e.tipo === 'cobranca').length, aberta, est?.proxima_acao ? String(est.proxima_acao).slice(0, 200) : null, !!info, acaoDe,
     aberta ? (ultEquipe?.quando || evs[0].quando) : null, val.join('; ') || null, primIA?.quando || null, evs.filter((e) => e.tipo === 'reforco').length, reaberta,
     resCtx, resCtxEm, txt(est?.ja_realizado), typeof est?.retorno_morador === 'boolean' ? est.retorno_morador : null,
     ['alta', 'media', 'baixa'].includes(est?.confianca) ? est.confianca : null, ['alta', 'media', 'baixa'].includes(est?.gravidade) ? est.gravidade : null,
-    ['administrativo', 'operacional'].includes(est?.area) ? est.area : null]);
+    ['administrativo', 'operacional'].includes(est?.area) ? est.area : null, ['chamado', 'duvida'].includes(est?.pedido) ? est.pedido : null]);
 }
 
 // ---------- execução (em segundo plano; retoma se o serviço reiniciar) ----------

@@ -1211,7 +1211,7 @@ const ABA_APUR = 'Apuração';
 function escreverApuracao(ss, A) {
   let r = ss.getSheetByName(ABA_APUR);
   if (!r) r = ss.insertSheet(ABA_APUR, 1);
-  const COLS = ['#', 'Condomínio', 'Carteira', 'Problema', 'Classificação', 'Prazo', 'Gravidade', 'Já feito', 'Falta fazer', 'Área', 'Por quem', 'Parada desde', 'Dias úteis', 'Morador aguarda', 'Confiança', 'Justificativa'];
+  const COLS = ['#', 'Condomínio', 'Carteira', 'Problema', 'Classificação', 'Prazo', 'Gravidade', 'Já feito', 'Falta fazer', 'Tipo', 'Por quem', 'Parada desde', 'Dias úteis', 'Morador aguarda', 'Confiança', 'Justificativa'];
   const nc = COLS.length;
   if (r.getFilter()) r.getFilter().remove();
   r.getRange(1, 1, r.getMaxRows(), r.getMaxColumns()).breakApart();
@@ -1278,6 +1278,7 @@ function escreverApuracao(ss, A) {
     regra(cl, 'Em execução regular', '#e8f0fe', '#1565c0'), regra(cl, 'Aguardando terceiros', '#ede7f6', '#5e35b1'), regra(cl, 'Aguardando aprovação', '#ede7f6', '#5e35b1'),
     regra(cl, 'Resolvida', '#e6f4ea', OK), regra(cl, 'Sem necessidade de atuação', CINZA, SUAVE), regra(cl, 'Informações insuficientes', '#fce4ec', '#ad1457'),
     regra(pz, 'Sem acompanhamento', '#fdecea', RUIM), regra(pz, 'Em atraso', '#fff4cc', '#7f6000'), regra(cf, 'Validar', '#fce4ec', '#ad1457'), regra(gv, 'Alta', '#fdecea', RUIM),
-    regra(ar, 'Administrativo', '#ede7f6', '#4527a0'), regra(ar, 'Operacional', '#e0f2f1', '#00695c'),
+    SpreadsheetApp.newConditionalFormatRule().whenTextContains('dministrativ').setBackground('#ede7f6').setFontColor('#4527a0').setRanges([ar]).build(),
+    SpreadsheetApp.newConditionalFormatRule().whenTextContains('peracional').setBackground('#e0f2f1').setFontColor('#00695c').setRanges([ar]).build(),
   ]);
 }

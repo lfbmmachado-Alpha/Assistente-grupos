@@ -54,9 +54,16 @@ LEIA COMO UM SÍNDICO PROFISSIONAL EXPERIENTE, não como um fiscal de formulári
    Se o funcionário diz que vai tratar NO PRIVADO/particular, marque info_insuficiente = true e confianca "baixa": não é falha dele.
 5) Demanda bem conduzida, com notícias recentes, NÃO é falha por ainda não estar concluída.
 No JSON, cada item de "estado" passa a ter:
-{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":"","area":"operacional"}
+{"oc":"","proxima_acao":"","info_insuficiente":false,"ja_realizado":"","retorno_morador":false,"gravidade":"media","confianca":"alta","resolvida_pelo_contexto":"","sem_atuacao":"","area":"operacional","pedido":"chamado"}
 6) ÁREA de cada ocorrência (informe sempre em "estado"):
-   ${AREAS}`;
+   ${AREAS}
+7) PEDIDO (informe sempre em "estado"): "duvida" = pergunta ou pedido de informação/orientação; "chamado" = problema ou serviço que exige providência.
+8) CRITÉRIOS DO GESTOR:
+   - Morador que só avisa algo ou pede compreensão (ex.: vai fazer mudança) não abre ocorrência; só há atendimento se ele pedir ajuda.
+   - Situação pontual que já passou (mudança, portão aberto naquele momento) e depois houve visita da equipe ou nada mais foi dito: informe
+     resolvida_pelo_contexto ou sem_atuacao, não deixe como atendimento necessário.
+   - Problema no uso de alarme, portão ou equipamento relatado por morador, mesmo à noite, abre ocorrência: falta auxiliar e orientar.
+   - No condomínio Renascença o portão de garagem é INDIVIDUAL de cada apartamento: não é responsabilidade direta do condomínio.`;
 
 const LOTE = 100;
 // Quem é da equipe mesmo sem assinar "Alpha": número cadastrado (!aqui, EQUIPE_NUMEROS, vistoriadores, equipe aprendida) ou a Cherubina.
@@ -190,23 +197,29 @@ export async function relerRespostas() {
 // preenche a área (administrativo ou operacional) das ocorrências que ainda não têm
 export async function classificarAreas(execId) {
   const id = execId || (await execContinua()).id;
-  const faltam = (await q(`SELECT id, titulo, proxima_acao, justificativa FROM aud_ocorrencias WHERE exec = $1 AND area IS NULL ORDER BY id`, [id])).rows;
+  const faltam = (await q(`SELECT id, titulo, proxima_acao, justificativa FROM aud_ocorrencias WHERE exec = $1 AND (area IS NULL OR pedido IS NULL) ORDER BY id`, [id])).rows;
   let feitas = 0;
   for (let i = 0; i < faltam.length; i += 40) {
     const lote = faltam.slice(i, i + 40);
     let r = null;
     try {
-      r = await gerarJSON(`Classifique a ÁREA responsável por cada ocorrência de uma administradora de condomínios.\n${AREAS}\nResponda só JSON: {"itens":[{"id":1,"area":"administrativo"}]}`,
+      r = await gerarJSON(`Classifique cada ocorrência de uma administradora de condomínios.\nÁREA:\n${AREAS}\nPEDIDO: "duvida" = pergunta ou pedido de informação/orientação; "chamado" = problema ou serviço que exige providência.\nResponda só JSON: {"itens":[{"id":1,"area":"administrativo","pedido":"duvida"}]}`,
         lote.map((o) => `id=${o.id}: ${o.titulo}${o.proxima_acao ? ` · falta: ${o.proxima_acao}` : ''}${o.justificativa ? ` · ${o.justificativa}` : ''}`).join('\n'), { leve: true, tarefa: 'Apuração: área responsável' });
     } catch (e) { console.error('[apuração área]', e.message); }
     for (const x of r?.itens || []) {
       if (!['administrativo', 'operacional'].includes(x?.area) || !lote.some((o) => o.id === Number(x.id))) continue;
-      await q(`UPDATE aud_ocorrencias SET area = $2 WHERE id = $1`, [Number(x.id), x.area]); feitas++;
+      await q(`UPDATE aud_ocorrencias SET area = COALESCE(area, $2), pedido = COALESCE(pedido, $3) WHERE id = $1`, [Number(x.id), x.area, x.pedido === 'duvida' ? 'duvida' : 'chamado']); feitas++;
     }
   }
   return { faltavam: faltam.length, feitas };
 }
-const nomeArea = (a) => (a === 'administrativo' ? 'Administrativo' : a === 'operacional' ? 'Operacional' : '');
+const nomeArea = (a) => (a === 'administrativo' ? 'Administrativo' : a === 'operacional' ? 'Operacional' : a === 'ambos' ? 'Administrativo / Operacional' : '');
+export function nomeTipo(area, pedido) {
+  if (!area) return '';
+  const d = pedido === 'duvida';
+  const s = area === 'ambos' ? (d ? 'administrativa / operacional' : 'administrativo / operacional') : area === 'administrativo' ? (d ? 'administrativa' : 'administrativo') : 'operacional';
+  return `${d ? 'Dúvida' : 'Chamado'} ${s}`;
+}
 // no administrativo a ação não é do vistoriador da carteira; se alguém de fora da carteira já assumiu, o nome aparece junto
 function quemAge(o) {
   const quem = o.acao_de || o.responsavel || 'Sem responsável';
@@ -261,14 +274,15 @@ export async function dados() {
     let c = classificar(o, l, agora);
     // correção do gestor: vale até um morador voltar a reclamar depois dela (aí a ocorrência reabre para nova leitura)
     const reabriu = o.man_em && l.some((e) => e.de === 'morador' && ['reforco', 'cobranca'].includes(e.tipo) && new Date(e.quando) > new Date(o.man_em));
-    const manual = o.man_em && !reabriu;
+    const resolveuDepois = ACAO.includes(o.man_classe) && o.status === 'resolvido' && o.resolvida_em && new Date(o.resolvida_em) > new Date(o.man_em);
+    const manual = o.man_em && !reabriu && !resolveuDepois;
     if (manual && o.man_classe) c = { classe: o.man_classe, atraso: ACAO.includes(o.man_classe) ? c.atraso : false, negligenciada: ACAO.includes(o.man_classe) ? c.negligenciada : false };
     const ult = l[l.length - 1];
     const desde = o.desde || o.aberta_em;
     return { id: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
       gravidade: (manual && o.man_gravidade) || o.gravidade || (o.urgencia === 'urgente' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
-      ja_realizado: o.ja_realizado || '', falta: ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
-      area: nomeArea(o.man_area || o.area), por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
+      ja_realizado: o.ja_realizado || '', falta: o.man_falta && c.classe !== 'Resolvida' ? o.man_falta : ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
+      area: nomeTipo(o.man_area || o.area, o.man_pedido || o.pedido), por_quem: quemAge(o), retorno_morador: o.retorno_morador === true || c.classe === 'Retorno pendente ao morador' || c.classe === 'Atendimento necessário',
       aberta_em: o.aberta_em, desde, dias_uteis_parado: diasUteis(desde, agora), reclamantes: (o.reclamantes || []).length, cobrancas: o.cobrancas || 0,
       justificativa: manual ? `Corrigido pelo gestor${o.man_nota ? `: ${o.man_nota}` : ''}` : (o.res_contexto ? `Resolvida pelo contexto: ${o.res_contexto}` : (o.justificativa || '')),
       confianca: manual ? 'alta' : (o.confianca || 'media'), validar: manual ? '' : (o.validar || ''), corrigida: !!manual,
@@ -371,8 +385,29 @@ export async function planilha() {
 }
 
 // ---------- agenda: atualiza em horários fixos (padrão a cada 2 h, das 8h às 20h) e manda o resumo às 18:00, só no grupo de sugestões ----------
+// lembretes de acompanhamento pedidos pelo gestor (ex.: a cada 10 dias), só no grupo de sugestões, enquanto a ocorrência estiver aberta
+export async function lembretes(agora = new Date()) {
+  let l = []; try { l = JSON.parse(await getSetting('apuracao_lembretes', '[]')); } catch {}
+  const x = br(agora);
+  const hoje = x.toISOString().slice(0, 10);
+  if (x.getUTCDay() === 0 || x.getUTCDay() === 6 || x.getUTCHours() < 9 || x.getUTCHours() >= 18) return 0;
+  const d = l.some((i) => i.proximo <= hoje) ? await dados() : null;
+  if (!d) return 0;
+  let n = 0; const fica = [];
+  for (const i of l) {
+    if (i.proximo > hoje) { fica.push(i); continue; }
+    const o = d.itens.find((y) => y.id === i.oc);
+    if (!o || ['Resolvida', 'Sem necessidade de atuação'].includes(o.classe)) continue;
+    fica.push({ ...i, proximo: new Date(Date.parse(`${hoje}T12:00:00Z`) + i.cada * DIA).toISOString().slice(0, 10) });
+    await setSetting('apuracao_lembretes', JSON.stringify([...fica, ...l.slice(l.indexOf(i) + 1)]));
+    await sendToSuggestionGroup(`⏰ *Lembrete* (a cada ${i.cada} dias) · ocorrência ${o.id} · *${o.condominio}*\n${i.texto}`); n++;
+  }
+  await setSetting('apuracao_lembretes', JSON.stringify(fica));
+  return n;
+}
 export async function rodarApuracao() {
   if ((await getSetting('apuracao_ligada', 'nao')) !== 'sim') return;
+  await lembretes().catch((e) => console.error('[lembretes]', e.message));
   const x = br(new Date());
   if ([0].includes(x.getUTCDay()) && (await getSetting('apuracao_domingo', 'nao')) !== 'sim') return;
   const min = x.getUTCHours() * 60 + x.getUTCMinutes();
@@ -400,11 +435,12 @@ export async function planilhaApuracao() {
   const ordem = (i) => CLASSES.indexOf(i.classe) * 1000 - (i.negligenciada ? 200 : 0) - (i.atraso ? 100 : 0) - Math.min(i.dias_uteis_parado, 99);
   // organizada por carteira (vistoriador) e, dentro de cada uma, o que precisa de ação primeiro
   const cart = (i) => (i.carteira === 'Sem responsável' ? 'zzz' : normalize(i.carteira));
+  let diag = {}; try { diag = JSON.parse(await getSetting('apuracao_diag', '{}')); } catch {}
   return { desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
     itens: d.itens.slice().sort((a, b) => cart(a).localeCompare(cart(b)) || (ordem(a) - ordem(b))).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
       prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
       feito: i.ja_realizado, falta: i.falta, area: i.area, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
-      confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa })) };
+      confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa + (diag[i.id] ? ` [DIAG] ${diag[i.id]}` : '') })) };
 }
 
 // ---------- correção pelo gestor (WhatsApp: !apuracao corrigir <número> <o quê> [motivo]) ----------
@@ -419,8 +455,13 @@ export async function corrigir(id, texto) {
   if (!o) return { erro: `Não achei a ocorrência ${id} na apuração (use o número da coluna # da aba Apuração).` };
   let t = normalize(texto || '').trim();
   if (/^(desfazer|voltar|cancelar correcao)/.test(t)) {
-    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL, man_area = NULL WHERE id = $1`, [o.id]);
+    await q(`UPDATE aud_ocorrencias SET man_classe = NULL, man_gravidade = NULL, man_nota = NULL, man_em = NULL, man_area = NULL, man_pedido = NULL, man_falta = NULL WHERE id = $1`, [o.id]);
     return { o, desfeito: true };
+  }
+  const pm = t.match(/^(duvida|chamado)\b/);
+  if (pm) {
+    await q(`UPDATE aud_ocorrencias SET man_pedido = $2 WHERE id = $1`, [o.id, pm[1]]);
+    return { o, area: pm[1] === 'duvida' ? 'Dúvida' : 'Chamado' };
   }
   const am = t.match(/^(area\s+)?(administrativ[oa]|operacional)\b/);
   if (am) {
