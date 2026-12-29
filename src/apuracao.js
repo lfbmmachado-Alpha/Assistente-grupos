@@ -64,6 +64,10 @@ No JSON, cada item de "estado" passa a ter:
    - Morador que só avisa algo ou pede compreensão (ex.: vai fazer mudança) não abre ocorrência; só há atendimento se ele pedir ajuda.
    - Situação pontual que já passou (mudança, portão aberto naquele momento) e depois houve visita da equipe ou nada mais foi dito: informe
      resolvida_pelo_contexto ou sem_atuacao, não deixe como atendimento necessário.
+   - JÁ FEZ O QUE RESOLVE = RESOLVIDO: quando a equipe executou a providência que cabia a ela (orientou o prestador, enviou o que foi pedido,
+     fez o reparo, respondeu a dúvida), informe resolvida_pelo_contexto, sem esperar confirmação do morador, mesmo que diga que vai acompanhar.
+     Fica aberta só se algo ainda falta ser feito (promessa, visita ou envio pendente, terceiro que ainda não executou).
+   - Se o mesmo problema voltar depois de resolvido, abra uma NOVA ocorrência; não reabra a antiga.
    - Problema só numa unidade (os demais dizem que nunca tiveram, ou o próprio morador informa que é interno) = sem_atuacao.
    - Problema no uso de alarme, portão ou equipamento relatado por morador, mesmo à noite, abre ocorrência: falta auxiliar e orientar.
    - No condomínio Renascença o portão de garagem é INDIVIDUAL de cada apartamento: não é responsabilidade direta do condomínio.`;

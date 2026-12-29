@@ -578,3 +578,28 @@ export async function ajuste1213() {
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup('📌 *Pendências na vistoria:* quando o vistoriador chegar, ele recebe no grupo dele as pendências operacionais daquele condomínio (uma vez por dia). Para desligar: !apuracao alerta desligar\n1594, 1392 e 1436 resolvidos; 1598 em execução.');
 }
+
+// 29/12/2026 15:21: "já fez o que resolve = resolvido" (ex.: 1544) aplicado ao que estava em execução.
+export async function feitos1229() {
+  const chave = 'feitos_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  const { gerarJSON } = await import('./gemini.js');
+  const ex = await P.execContinua();
+  const d = await P.dados();
+  const alvo = d.itens.filter((i) => i.classe === 'Em execução regular' && i.id !== 1544);
+  const ids = new Set(d.itens.some((i) => i.id === 1544) ? [1544] : []);
+  let falhou = false;
+  for (let k = 0; k < alvo.length; k += 30) {
+    const lote = alvo.slice(k, k + 30);
+    const r = await gerarJSON(`Regra do gestor de uma administradora de condomínios: se a equipe JÁ FEZ o que resolve (orientou o prestador, enviou o que foi pedido, fez o reparo, respondeu a dúvida), a ocorrência está resolvida, sem esperar confirmação do morador e mesmo que diga que vai acompanhar; se o problema voltar, abre-se outra.
+NÃO está resolvida se ainda falta algo: promessa não cumprida, visita, orçamento ou envio pendente, terceiro acionado que ainda não executou, só "vamos verificar". Na dúvida, não inclua.
+Responda só JSON: {"resolvidas":[1,2]}`, lote.map((i) => `id=${i.id}: ${i.problema} · já feito: ${i.ja_realizado || '(nada registrado)'} · falta: ${i.falta || ''} · ${i.justificativa || ''}`).join('\n'),
+    { tarefa: 'Apuração: já resolvido pela equipe', pensar: true }).catch((e) => { console.error('[feitos]', e.message); falhou = true; return null; });
+    for (const id of r?.resolvidas || []) if (lote.some((i) => i.id === Number(id))) ids.add(Number(id));
+  }
+  for (const id of ids) await pool.query(`UPDATE aud_ocorrencias SET man_classe = 'Resolvida', man_nota = 'a equipe já fez o que resolve', man_falta = NULL, man_em = now() WHERE exec = $1 AND id = $2`, [ex.id, id]);
+  if (!falhou) await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(`✅ *Apuração:* regra "já fez o que resolve = resolvido" aplicada. ${ids.size} ocorrência(s) passaram para Resolvida; ${d.itens.filter((i) => i.classe === 'Em execução regular').length - [...ids].filter((id) => d.itens.find((i) => i.id === id)?.classe === 'Em execução regular').length} seguem em execução porque ainda falta algo.`);
+}
