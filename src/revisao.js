@@ -496,3 +496,39 @@ export async function pauta1229() {
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(`🏛️ *Apuração:* 1297 e 1292 mantidos pendentes; 1291 resolvido. Nova aba *Pauta Assembleia* (${n} sugestão(ões) da leitura para você conferir).`);
 }
+
+// 29/12/2026: abre o chamado do alarme do Ametista (28/12 18:36) e busca as mensagens do 1451 pelos grupos do condomínio.
+export async function ametista1229() {
+  const chave = 'ametista_1451_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const A = await import('./auditoria.js');
+  const { pool } = await import('./db.js');
+  const { daAlpha } = await import('./demandas.js');
+  const ex = await P.execContinua();
+  const cs = await A.condominios();
+  const oc = async (id) => (await pool.query(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND id = $2`, [ex.id, id])).rows[0];
+  const msgsDe = async (key, de, ate) => (await pool.query(`SELECT id, ts, author_jid, author_name, from_me, kind, text FROM messages WHERE chat_jid = ANY($1) AND ts >= $2 AND ts <= $3 ORDER BY ts LIMIT 25`, [cs.find((c) => c.condo_key === key)?.chats || [], de, ate])).rows;
+  let nova = null;
+  const am = cs.find((c) => /ametista/i.test(c.nome));
+  if (am) {
+    const m = (await msgsDe(am.condo_key, '2026-12-28T21:30:00Z', '2026-12-28T21:45:00Z')).find((x) => !daAlpha(x) && /alarme/i.test(x.text || ''));
+    if (m) {
+      nova = (await pool.query(`INSERT INTO aud_ocorrencias (exec, condo_key, condo_nome, titulo, categoria, urgencia, tipo, aberta_em, aberta_por, responsavel, origem, necessidade, status, area, pedido, man_falta, man_nota, man_classe, man_em)
+        VALUES ($1,$2,$3,'Morador com dificuldade no alarme',NULL,'normal','demanda',$4,$5,$6,'reclamacao_morador','sim','sem_atendimento','operacional','chamado','Auxiliar o morador e enviar vídeo ensinando a usar o alarme','aberto a pedido do gestor','Atendimento necessário',now()) RETURNING id`,
+      [ex.id, am.condo_key, am.nome, m.ts, String(m.author_name || 'Morador').split(' ')[0], am.responsavel])).rows[0].id;
+      await pool.query(`INSERT INTO aud_eventos (exec, ocorrencia, msg_id, quando, autor, de, tipo, texto, msg_texto) VALUES ($1,$2,$3,$4,$5,'morador','abertura','Dificuldade com o alarme',$6)`,
+        [ex.id, nova, String(m.id), m.ts, String(m.author_name || 'Morador').split(' ')[0], String(m.text).slice(0, 320)]);
+    }
+  }
+  let diag = '';
+  const o = await oc(1451);
+  if (o) {
+    const rows = await msgsDe(o.condo_key, '2026-12-23T20:00:00Z', '2026-12-23T21:30:00Z');
+    await P.marcarEquipe(rows);
+    diag = rows.map((m) => `${new Date(m.ts.getTime() - 3 * 3600000).toISOString().slice(11, 16)} «${m.author_name}» ${m.kind} ${daAlpha(m) ? 'EQUIPE' : 'MORADOR'}: ${String(m.text || '(sem texto)').replace(/\s+/g, ' ').slice(0, 70)}`).join(' ‖ ') || 'sem mensagens no período';
+  }
+  await setSetting('apuracao_diag', JSON.stringify(diag ? { 1451: diag } : {}));
+  await setSetting(chave, new Date().toISOString());
+  if (nova) await sendToSuggestionGroup(`🚨 *Apuração:* aberta a ocorrência ${nova} · *${am.nome}*: dificuldade com o alarme (28/12 18:36). Falta auxiliar e enviar o vídeo.`);
+}
