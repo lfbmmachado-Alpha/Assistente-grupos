@@ -272,7 +272,7 @@ export async function gravarLote(exec, c, lote, abertas, r) {
 }
 
 // recalcula a ocorrência a partir dos eventos gravados (status, 1ª resposta, resolução, compromissos, quem deve agir)
-async function recalcular(exec, id, est, agoraLote) {
+export async function recalcular(exec, id, est, agoraLote) {
   const evs = (await q(`SELECT * FROM aud_eventos WHERE exec = $1 AND ocorrencia = $2 ORDER BY quando, id`, [exec, id])).rows;
   if (!evs.length) return;
   const o = (await q(`SELECT * FROM aud_ocorrencias WHERE id = $1`, [id])).rows[0];

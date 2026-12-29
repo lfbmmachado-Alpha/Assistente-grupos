@@ -532,3 +532,34 @@ export async function ametista1229() {
   await setSetting(chave, new Date().toISOString());
   if (nova) await sendToSuggestionGroup(`🚨 *Apuração:* aberta a ocorrência ${nova} · *${am.nome}*: dificuldade com o alarme (28/12 18:36). Falta auxiliar e enviar o vídeo.`);
 }
+
+// 29/12/2026 12:00: desfaz retorno "da equipe" que era de morador; conta a resposta do Kesse no 1451; 1387 aguardando a lâmpada.
+export async function ajuste1229() {
+  const chave = 'ajuste_1200_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const A = await import('./auditoria.js');
+  const { pool } = await import('./db.js');
+  const { daAlpha } = await import('./demandas.js');
+  const ex = await P.execContinua();
+  await setSetting('apuracao_diag', '{}');
+  const evs = (await pool.query(`SELECT e.id AS ev, e.ocorrencia, m.ts, m.author_jid, m.author_name, m.from_me, m.text FROM aud_eventos e JOIN messages m ON m.id::text = e.msg_id WHERE e.exec = $1 AND e.de = 'equipe'`, [ex.id])).rows;
+  await P.marcarEquipe(evs);
+  const errados = evs.filter((e) => !daAlpha(e));
+  for (const e of errados) await pool.query(`DELETE FROM aud_eventos WHERE id = $1`, [e.ev]);
+  const tocar = new Set(errados.map((e) => e.ocorrencia));
+  const o = (await pool.query(`SELECT * FROM aud_ocorrencias WHERE exec = $1 AND id = 1451`, [ex.id])).rows[0];
+  if (o) {
+    const chats = (await A.condominios()).find((c) => c.condo_key === o.condo_key)?.chats || [];
+    const m = (await pool.query(`SELECT id, ts, text FROM messages WHERE chat_jid = ANY($1) AND author_name ILIKE 'kesse%' AND ts >= '2026-12-23T20:40:00Z' AND ts < '2026-12-23T20:47:00Z' ORDER BY ts LIMIT 1`, [chats])).rows[0];
+    if (m && !(await pool.query(`SELECT 1 FROM aud_eventos WHERE exec = $1 AND ocorrencia = 1451 AND msg_id = $2`, [ex.id, String(m.id)])).rows.length) {
+      await pool.query(`INSERT INTO aud_eventos (exec, ocorrencia, msg_id, quando, autor, de, tipo, texto, msg_texto) VALUES ($1,1451,$2,$3,'Kesse','equipe','resposta','Documento encaminhado',$4)`,
+        [ex.id, String(m.id), m.ts, String(m.text).replace(/\s+/g, ' ').slice(0, 320)]);
+      tocar.add(1451);
+    }
+  }
+  for (const id of tocar) await A.recalcular(ex.id, id, undefined, new Date());
+  await pool.query(`UPDATE aud_ocorrencias SET man_classe = 'Aguardando terceiros', man_falta = 'Instalar a lâmpada quando chegar', man_nota = 'esperando a lâmpada chegar', man_em = now() WHERE exec = $1 AND id = 1387`, [ex.id]);
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup(`🔧 *Apuração:* ${errados.length} retorno(s) de morador que contava como da equipe foram retirados. 1387 aguardando a lâmpada.`);
+}

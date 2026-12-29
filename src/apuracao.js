@@ -68,15 +68,15 @@ No JSON, cada item de "estado" passa a ter:
    - No condomínio Renascença o portão de garagem é INDIVIDUAL de cada apartamento: não é responsabilidade direta do condomínio.`;
 
 const LOTE = 100;
-// Quem é da equipe mesmo sem assinar "Alpha": número cadastrado (!aqui, EQUIPE_NUMEROS, vistoriadores, equipe aprendida) ou a Cherubina.
+// Quem é da equipe mesmo sem assinar "Alpha": número cadastrado (!aqui, EQUIPE_NUMEROS, vistoriadores), Cherubina ou Kesse.
+// A lista aprendida sozinha (equipe_auto) fica de fora: já pegou morador.
 export async function marcarEquipe(msgs) {
   const admins = await getList('admins'); const nao = await getList('nao_equipe'); const vist = await getVistoriadores();
-  let auto = []; try { auto = JSON.parse(await getSetting('equipe_auto', '[]')); } catch {}
   for (const m of msgs) {
-    if (daAlpha(m)) continue;
+    if (daAlpha(m) || /^\s*marco marques/i.test(m.author_name || '')) continue;
     const id = digitos(m.author_jid);
     if (id && nao.includes(id)) continue;
-    if ((id && (admins.includes(id) || config.equipe.includes(id) || vist[id] || auto.includes(id))) || /^\s*cheru/i.test(m.author_name || '')) m.da_equipe = true;
+    if ((id && (admins.includes(id) || config.equipe.includes(id) || vist[id])) || /^\s*(cheru|kesse)/i.test(m.author_name || '')) m.da_equipe = true;
   }
   return msgs;
 }
@@ -276,7 +276,7 @@ export async function dados() {
     let c = classificar(o, l, agora);
     // correção do gestor: vale até um morador voltar a reclamar depois dela (aí a ocorrência reabre para nova leitura)
     const reabriu = o.man_em && l.some((e) => e.de === 'morador' && ['reforco', 'cobranca'].includes(e.tipo) && new Date(e.quando) > new Date(o.man_em));
-    const resolveuDepois = ACAO.includes(o.man_classe) && o.status === 'resolvido' && o.resolvida_em && new Date(o.resolvida_em) > new Date(o.man_em);
+    const resolveuDepois = !['Resolvida', 'Sem necessidade de atuação'].includes(o.man_classe) && o.status === 'resolvido' && o.resolvida_em && new Date(o.resolvida_em) > new Date(o.man_em);
     const manual = o.man_em && !reabriu && !resolveuDepois;
     if (manual && o.man_classe) c = { classe: o.man_classe, atraso: ACAO.includes(o.man_classe) ? c.atraso : false, negligenciada: ACAO.includes(o.man_classe) ? c.negligenciada : false };
     const ult = l[l.length - 1];
@@ -438,14 +438,13 @@ export async function planilhaApuracao() {
   const ordem = (i) => CLASSES.indexOf(i.classe) * 1000 - (i.negligenciada ? 200 : 0) - (i.atraso ? 100 : 0) - Math.min(i.dias_uteis_parado, 99);
   // organizada por carteira (vistoriador) e, dentro de cada uma, o que precisa de ação primeiro
   const cart = (i) => (i.carteira === 'Sem responsável' ? 'zzz' : normalize(i.carteira));
-  let diag = {}; try { diag = JSON.parse(await getSetting('apuracao_diag', '{}')); } catch {}
   const pauta = d.itens.filter((i) => i.pauta).sort((a, b) => a.condominio.localeCompare(b.condominio) || a.id - b.id)
     .map((i) => ({ condominio: i.condominio, carteira: i.carteira, assunto: i.pauta, id: i.id, origem: i.pauta_origem, situacao: i.classe, desde: dmh(i.aberta_em) }));
   return { pauta, desde: '21/12/2026', atualizada: dmh(d.atualizada || d.agora), classes: CLASSES, cont: d.cont,
     itens: d.itens.slice().sort((a, b) => cart(a).localeCompare(cart(b)) || (ordem(a) - ordem(b))).map((i) => ({ id: i.id, condominio: i.condominio, carteira: i.carteira, problema: i.problema, classe: i.classe,
       prazo: i.negligenciada ? 'Sem acompanhamento' : i.atraso ? 'Em atraso' : (ACAO.includes(i.classe) ? 'No prazo' : ''), gravidade: ['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? '' : (i.gravidade === 'media' ? 'Média' : i.gravidade === 'alta' ? 'Alta' : 'Baixa'),
       feito: i.ja_realizado, falta: i.falta, area: i.area, quem: i.por_quem, desde: dmh(i.desde), dias: i.dias_uteis_parado, aguarda: i.retorno_morador && !['Resolvida', 'Sem necessidade de atuação'].includes(i.classe) ? 'Sim' : 'Não',
-      confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa + (diag[i.id] ? ` [DIAG] ${diag[i.id]}` : '') })) };
+      confianca: i.validar || i.confianca === 'baixa' ? 'Validar' : (i.confianca === 'alta' ? 'Alta' : 'Média'), justificativa: i.justificativa })) };
 }
 
 // ---------- correção pelo gestor (WhatsApp: !apuracao corrigir <número> <o quê> [motivo]) ----------
