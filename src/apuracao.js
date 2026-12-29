@@ -64,6 +64,7 @@ No JSON, cada item de "estado" passa a ter:
    - Morador que só avisa algo ou pede compreensão (ex.: vai fazer mudança) não abre ocorrência; só há atendimento se ele pedir ajuda.
    - Situação pontual que já passou (mudança, portão aberto naquele momento) e depois houve visita da equipe ou nada mais foi dito: informe
      resolvida_pelo_contexto ou sem_atuacao, não deixe como atendimento necessário.
+   - Problema só numa unidade (os demais dizem que nunca tiveram, ou o próprio morador informa que é interno) = sem_atuacao.
    - Problema no uso de alarme, portão ou equipamento relatado por morador, mesmo à noite, abre ocorrência: falta auxiliar e orientar.
    - No condomínio Renascença o portão de garagem é INDIVIDUAL de cada apartamento: não é responsabilidade direta do condomínio.`;
 
@@ -277,11 +278,14 @@ export async function dados() {
     // correção do gestor: vale até um morador voltar a reclamar depois dela (aí a ocorrência reabre para nova leitura)
     const reabriu = o.man_em && l.some((e) => e.de === 'morador' && ['reforco', 'cobranca'].includes(e.tipo) && new Date(e.quando) > new Date(o.man_em));
     const resolveuDepois = !['Resolvida', 'Sem necessidade de atuação'].includes(o.man_classe) && o.status === 'resolvido' && o.resolvida_em && new Date(o.resolvida_em) > new Date(o.man_em);
-    const manual = o.man_em && !reabriu && !resolveuDepois;
+    const aberto = !['Resolvida', 'Sem necessidade de atuação'].includes(o.man_classe);
+    const respondeuDepois = ACAO.includes(o.man_classe) && l.some((e) => e.de === 'equipe' && new Date(e.quando) > new Date(o.man_em));
+    const venceu = o.man_classe === 'Em execução regular' && diasUteis(o.man_em, agora) > 3;
+    const manual = o.man_em && !reabriu && !(aberto && (resolveuDepois || respondeuDepois || venceu));
     if (manual && o.man_classe) c = { classe: o.man_classe, atraso: ACAO.includes(o.man_classe) ? c.atraso : false, negligenciada: ACAO.includes(o.man_classe) ? c.negligenciada : false };
     const ult = l[l.length - 1];
     const desde = o.desde || o.aberta_em;
-    return { id: o.id, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
+    return { id: o.id, condo_key: o.condo_key, condominio: o.condo_nome, carteira: o.responsavel || 'Sem responsável', problema: o.titulo, classe: c.classe, atraso: c.atraso, negligenciada: c.negligenciada,
       gravidade: (manual && o.man_gravidade) || o.gravidade || (o.urgencia === 'urgente' ? 'alta' : o.urgencia === 'baixa' ? 'baixa' : 'media'),
       ja_realizado: o.ja_realizado || '', falta: o.man_falta && c.classe !== 'Resolvida' ? o.man_falta : ACAO.includes(c.classe) ? (o.proxima_acao || (c.classe === 'Atendimento necessário' ? 'Dar a primeira resposta' : 'Dar retorno ou concluir')) : (o.proxima_acao || ''),
       area: nomeTipo(o.man_area || o.area, o.man_pedido || o.pedido),

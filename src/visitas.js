@@ -478,6 +478,7 @@ async function processarVisitaAgora(chat, condoKey, msg) {
       [condoKey, chat.condo_name || condoKey, vistoriador, tipo, ts, msg.text]
     );
     import('./alerta-leitura.js').then((A) => A.avisarLeituraNaVisita(chat.condo_name || condoKey, vistoriador, ts)).catch((e) => console.error('[leituras] alerta', e.message));
+    import('./alerta-pendencias.js').then((A) => A.avisarPendenciasNaVisita(chat.condo_name || condoKey, vistoriador, ts)).catch((e) => console.error('[pendências] alerta', e.message));
     console.log(`[visita] ENTRADA (fotos) ${vistoriador} em ${chat.condo_name || condoKey} ${hora(ts)} (${tipo})`);
     return 'entrada';
   }
@@ -526,6 +527,7 @@ async function processarVisitaAgora(chat, condoKey, msg) {
     );
     console.log(`[visita] ENTRADA ${vistoriador} em ${nome} ${hora(ts)} (${tipo})`);
     import('./alerta-leitura.js').then((A) => A.avisarLeituraNaVisita(nome, vistoriador, ts)).catch((e) => console.error('[leituras] alerta', e.message));
+    import('./alerta-pendencias.js').then((A) => A.avisarPendenciasNaVisita(nome, vistoriador, ts)).catch((e) => console.error('[pendências] alerta', e.message));
   } else if (evento === 'saida') {
     if (aberta) {
       await q(`UPDATE visitas SET saida = $2, saida_txt = $3, ultima_atividade = $2, saida_estimada = FALSE,

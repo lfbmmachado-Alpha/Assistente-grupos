@@ -563,3 +563,18 @@ export async function ajuste1229() {
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(`🔧 *Apuração:* ${errados.length} retorno(s) de morador que contava como da equipe foram retirados. 1387 aguardando a lâmpada.`);
 }
+
+// 29/12/2026 12:13: apontamentos 1594, 1598, 1392 e 1436; aviso do alerta de pendências na vistoria.
+export async function ajuste1213() {
+  const chave = 'ajuste_1213_20261229';
+  if (await getSetting(chave)) return;
+  const P = await import('./apuracao.js');
+  const { pool } = await import('./db.js');
+  const ex = await P.execContinua();
+  for (const [id, classe, nota] of [[1594, 'Resolvida', 'tratado pela Cherubina'], [1598, 'Em execução regular', 'respondido pela Cherubina no grupo'],
+    [1392, 'Resolvida', 'problema interno da unidade; demais condôminos não têm'], [1436, 'Resolvida', 'problema interno, informado pela moradora']]) {
+    await pool.query(`UPDATE aud_ocorrencias SET man_classe = $3, man_nota = $4, man_falta = NULL, man_em = now() WHERE exec = $1 AND id = $2`, [ex.id, id, classe, nota]);
+  }
+  await setSetting(chave, new Date().toISOString());
+  await sendToSuggestionGroup('📌 *Pendências na vistoria:* quando o vistoriador chegar, ele recebe no grupo dele as pendências operacionais daquele condomínio (uma vez por dia). Para desligar: !apuracao alerta desligar\n1594, 1392 e 1436 resolvidos; 1598 em execução.');
+}
