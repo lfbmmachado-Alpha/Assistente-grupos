@@ -620,6 +620,7 @@ export async function handleCommand(msg, suggestionGroup) {
 !portao envio = Nome do grupo — grupo da equipe que recebe o vídeo quando o portão não abre
 !portao envio desligar|ligar — envio automático
 !portao video Nome — manda aqui o vídeo guardado, para conferir
+!portao pasta — lê os vídeos que você colocou direto na pasta do Dropbox (nome do arquivo = condomínio)
 
 A baixa é automática: vídeo no grupo dos vídeos, com o nome do condomínio na legenda.`;
       try {
@@ -647,6 +648,15 @@ A baixa é automática: vídeo no grupo dos vídeos, com o nome do condomínio n
           await reply(!g ? `Não achei um grupo (único) com o nome "${nome}". Confira se a IA está no grupo e mande o nome exato.`
             : sub === 'acervo' ? `✅ *${g.name}* é o grupo de acervo. Mande lá cada vídeo com o nome do condomínio na legenda: guardo no Dropbox e aviso aqui. Não mexo na data de quem já tem baixa.`
               : `✅ *${g.name}* recebe o vídeo do portão no manual quando um morador avisar que o portão não abre.`);
+          return true;
+        }
+        if (sub === 'pasta' || sub === 'sincronizar') {
+          const r = await PM.sincronizarPasta();
+          await reply(`💾 *Pasta do Dropbox:* ${r.total} vídeo(s) encontrado(s).\n` +
+            (r.ligados.length ? `✅ Ligados agora: ${r.ligados.join(', ')}\n` : '✅ Nenhum vídeo novo para ligar.\n') +
+            (r.novos.length ? `🆕 Ganharam baixa hoje (não tinham): ${r.novos.join(', ')}\n` : '') +
+            (r.semCondominio.length ? `❔ Não reconheci o condomínio pelo nome do arquivo: ${r.semCondominio.join(', ')}. Renomeie com o nome do condomínio e mande *!portao pasta* de novo.\n` : '') +
+            (r.repetidos.length ? `⚠️ Mais de um arquivo para o mesmo condomínio (usei o primeiro): ${r.repetidos.join(', ')}\n` : ''));
           return true;
         }
         if (sub === 'video') {

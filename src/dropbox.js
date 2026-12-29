@@ -55,3 +55,17 @@ export async function baixarArquivo(caminho) {
   if (!res.ok) throw new Error(`download do Dropbox falhou (${res.status}): ${(await res.text()).slice(0, 120)}`);
   return Buffer.from(await res.arrayBuffer());
 }
+
+// lista os arquivos da pasta do app (todas as páginas, com subpastas)
+export async function listarArquivos() {
+  const chamar = async (url, corpo) => {
+    const res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`não consegui listar a pasta do Dropbox (${res.status}): ${j.error_summary || 'sem detalhe'}`);
+    return j;
+  };
+  let j = await chamar('https://api.dropboxapi.com/2/files/list_folder', { path: '', recursive: true, limit: 500 });
+  const l = [...(j.entries || [])];
+  while (j.has_more) { j = await chamar('https://api.dropboxapi.com/2/files/list_folder/continue', { cursor: j.cursor }); l.push(...(j.entries || [])); }
+  return l.filter((e) => e['.tag'] === 'file').map((e) => ({ nome: e.name, caminho: e.path_display, tamanho: e.size }));
+}

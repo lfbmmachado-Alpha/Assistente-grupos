@@ -532,3 +532,25 @@ export async function enviarVideoDe(it, jid, cab = '') {
     return 'aviso';
   }
 }
+
+// Vídeos colocados direto na pasta do Dropbox (Aplicativos/PORTAO MANUAL): o nome do arquivo diz o condomínio ("Antares.mp4").
+// Liga cada arquivo ao condomínio; quem ainda não tinha baixa ganha a baixa com a data de hoje. Não apaga nem renomeia nada.
+export async function sincronizarPasta() {
+  await tabelas();
+  const arqs = (await DBX.listarArquivos()).filter((a) => /\.(mp4|mov|m4v|3gp|mkv|avi)$/i.test(a.nome));
+  const { lista } = await situacao();
+  const res = { ligados: [], novos: [], semCondominio: [], repetidos: [] };
+  const vistos = new Set();
+  for (const a of arqs) {
+    const achados = acharNoTexto(a.nome.replace(/\.[^.]+$/, '').replace(/[_\-.]+/g, ' '), lista);
+    if (achados.length !== 1) { res.semCondominio.push(a.nome); continue; }
+    const it = achados[0];
+    if (vistos.has(it.chave)) { res.repetidos.push(a.nome); continue; }
+    vistos.add(it.chave);
+    if (it.situacao !== 'feito') { await registrar(it.nome, { por: null, origem: 'acervo (pasta do Dropbox)' }); res.novos.push(it.nome); }
+    const mime = /\.mov$/i.test(a.nome) ? 'video/quicktime' : 'video/mp4';
+    const r = await q(`UPDATE portao_manual SET video_path = $2, video_mime = $3, video_em = now() WHERE chave = $1 AND video_path IS DISTINCT FROM $2`, [it.chave, a.caminho, mime]);
+    if (r.rowCount || it.situacao !== 'feito') res.ligados.push(it.nome);
+  }
+  return { ...res, total: arqs.length };
+}
