@@ -362,3 +362,16 @@ export async function apuracaoAgora1229() {
   await sendToSuggestionGroup(r?.ocupado ? '🔄 *Apuração:* já havia uma leitura em andamento; a aba atualiza quando ela terminar.'
     : `🔄 *Apuração rodada agora:* ${r.mensagens} mensagem(ns) novas em ${r.condominios} condomínio(s), ${r.chamadas} consulta(s) à IA${r.falhas ? `, ${r.falhas} falha(s)` : ''}. A aba *Apuração* atualiza em até 10 minutos.`);
 }
+
+// 29/12/2026: apuração a cada 2 horas (8h às 20h) e a leitura de agora (repete com segurança: só lê o que é novo).
+export async function apuracao2h1229() {
+  const chave = 'apuracao_2h_20261229';
+  if (await getSetting(chave)) return;
+  await setSetting('apuracao_horas', '08:00,10:00,12:00,14:00,16:00,18:00,20:00');
+  await setSetting(chave, new Date().toISOString());
+  if (new Date() > new Date('2026-12-29T21:00:00Z')) return; // a leitura avulsa só hoje
+  const P = await import('./apuracao.js');
+  const r = await P.atualizar();
+  await sendToSuggestionGroup('⏱️ *Apuração:* agora a cada 2 horas, das 8h às 20h (menos aos domingos).\n' + (r?.ocupado ? 'Já há uma leitura em andamento.'
+    : `Leitura de agora: ${r.mensagens} mensagem(ns) nova(s) em ${r.condominios} condomínio(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}. A aba atualiza em até 10 minutos.`));
+}

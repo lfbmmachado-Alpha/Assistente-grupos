@@ -276,14 +276,14 @@ export async function planilha() {
   return { base64: XLSX.write(wb, { type: 'base64', bookType: 'xlsx' }), fileName: `Apuracao_pendencias_${p2(x.getUTCDate())}-${p2(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}.xlsx` };
 }
 
-// ---------- agenda: atualiza em horários fixos (padrão 12:00 e 17:30) e manda o resumo às 18:00, só no grupo de sugestões ----------
+// ---------- agenda: atualiza em horários fixos (padrão a cada 2 h, das 8h às 20h) e manda o resumo às 18:00, só no grupo de sugestões ----------
 export async function rodarApuracao() {
   if ((await getSetting('apuracao_ligada', 'nao')) !== 'sim') return;
   const x = br(new Date());
   if ([0].includes(x.getUTCDay()) && (await getSetting('apuracao_domingo', 'nao')) !== 'sim') return;
   const min = x.getUTCHours() * 60 + x.getUTCMinutes();
   const dia = x.toISOString().slice(0, 10);
-  const horas = String(await getSetting('apuracao_horas', '12:00,17:30,20:30')).split(',').map((s) => s.trim()).filter(Boolean);
+  const horas = String(await getSetting('apuracao_horas', '08:00,10:00,12:00,14:00,16:00,18:00,20:00')).split(',').map((s) => s.trim()).filter(Boolean);
   for (const hh of horas) {
     const [a, b] = hh.split(':').map(Number);
     const alvo = a * 60 + (b || 0);
