@@ -412,39 +412,45 @@ export async function lembretes(agora = new Date()) {
   await setSetting('apuracao_lembretes', JSON.stringify(fica));
   return n;
 }
-// parabéns no grupo de cada vistoriador pelas demandas operacionais resolvidas no dia (pedido de 29/12)
+// parabéns no grupo de cada vistoriador assim que uma demanda operacional é identificada como resolvida (pedido de 29/12)
+let parabenizando = false;
 export async function parabens(agora = new Date()) {
-  if ((await getSetting('apuracao_parabens', 'sim')) === 'nao') return 0;
-  const dia = (d) => (d ? br(d).toISOString().slice(0, 10) : '');
-  const hoje = dia(agora);
-  if ((await getSetting('apuracao_parabens_dia')) === hoje) return 0;
-  const d = await dados();
-  if (!d) return 0;
-  const por = {};
-  for (const i of d.itens) {
-    if (i.classe !== 'Resolvida' || !/operacional/i.test(i.area) || i.carteira === 'Sem responsável') continue;
-    if (dia(i.resolvida_em) !== hoje && dia(i.corrigido_em) !== hoje) continue;
-    (por[i.carteira] ||= []).push(i);
-  }
-  await setSetting('apuracao_parabens_dia', hoje);
-  if (!Object.keys(por).length) return 0;
-  const { gruposPessoas } = await import('./diario.js');
-  const { sendText } = await import('./evolution.js');
-  const grupos = await gruposPessoas(Object.keys(por));
-  let n = 0;
-  for (const [nome, l] of Object.entries(por)) {
-    const g = grupos[normalize(nome)];
-    if (!g) continue; // sem grupo próprio: não manda para o geral
-    await sendText(g.jid, `👏 *Parabéns, ${nome}!*\n\nHoje ${l.length === 1 ? 'foi resolvida 1 demanda' : `foram resolvidas ${l.length} demandas`} da sua carteira:\n\n` +
-      l.slice(0, 15).map((i) => `✅ *${i.condominio}* — ${i.problema} _(aberta em ${dmh(i.aberta_em).slice(0, 5)})_`).join('\n') +
-      `${l.length > 15 ? `\n… e mais ${l.length - 15}` : ''}\n\nÓtimo trabalho!`).catch((e) => console.error('[parabéns]', nome, e.message));
-    n++;
-  }
-  return n;
+  const h = br(agora).getUTCHours();
+  if (parabenizando || h < 7 || h >= 21 || (await getSetting('apuracao_parabens', 'sim')) === 'nao') return 0;
+  parabenizando = true;
+  try {
+    const d = await dados();
+    if (!d) return 0;
+    const resolvidas = d.itens.filter((i) => i.classe === 'Resolvida');
+    let vistas = null; try { vistas = JSON.parse(await getSetting('apuracao_parabenizadas', 'null')); } catch {}
+    const dia = (x) => (x ? br(x).toISOString().slice(0, 10) : '');
+    // primeira vez: o histórico não recebe parabéns, só o que foi resolvido hoje
+    const novas = resolvidas.filter((i) => (vistas ? !vistas.includes(i.id) : dia(i.resolvida_em) === dia(agora) || dia(i.corrigido_em) === dia(agora)));
+    if (vistas && !novas.length) return 0;
+    // grava antes de enviar, para nunca repetir
+    await setSetting('apuracao_parabenizadas', JSON.stringify([...new Set([...(vistas || []), ...resolvidas.map((i) => i.id)])]));
+    const por = {};
+    for (const i of novas) if (/operacional/i.test(i.area) && i.carteira !== 'Sem responsável') (por[i.carteira] ||= []).push(i);
+    if (!Object.keys(por).length) return 0;
+    const { gruposPessoas } = await import('./diario.js');
+    const { sendText } = await import('./evolution.js');
+    const grupos = await gruposPessoas(Object.keys(por));
+    let n = 0;
+    for (const [nome, l] of Object.entries(por)) {
+      const g = grupos[normalize(nome)];
+      if (!g) continue; // sem grupo próprio: não manda para o geral
+      await sendText(g.jid, `👏 *Parabéns, ${nome}!*\n\n${l.length === 1 ? 'Demanda resolvida' : `${l.length} demandas resolvidas`}:\n\n` +
+        l.slice(0, 15).map((i) => `✅ *${i.condominio}* — ${i.problema} _(aberta em ${dmh(i.aberta_em).slice(0, 5)})_`).join('\n') +
+        `${l.length > 15 ? `\n… e mais ${l.length - 15}` : ''}\n\nÓtimo trabalho!`).catch((e) => console.error('[parabéns]', nome, e.message));
+      n++;
+    }
+    return n;
+  } finally { parabenizando = false; }
 }
 export async function rodarApuracao() {
   if ((await getSetting('apuracao_ligada', 'nao')) !== 'sim') return;
   await lembretes().catch((e) => console.error('[lembretes]', e.message));
+  if (!rodando) await parabens().catch((e) => console.error('[parabéns]', e.message));
   const x = br(new Date());
   if ([0].includes(x.getUTCDay()) && (await getSetting('apuracao_domingo', 'nao')) !== 'sim') return;
   const min = x.getUTCHours() * 60 + x.getUTCMinutes();
@@ -459,8 +465,6 @@ export async function rodarApuracao() {
       console.log('[apuração]', hh, JSON.stringify(r));
     }
   }
-  // depois da leitura das 18h
-  if (min >= 18 * 60 + 10 && min < 19 * 60 && !rodando) await parabens().catch((e) => console.error('[parabéns]', e.message));
   if (min >= 18 * 60 && min < 19 * 60 && !rodando && (await getSetting('apuracao_resumo')) !== dia) {
     await setSetting('apuracao_resumo', dia);
     await sendToSuggestionGroup(await textoResumo());

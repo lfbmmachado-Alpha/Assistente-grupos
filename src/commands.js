@@ -391,7 +391,7 @@ export async function handleCommand(msg, suggestionGroup) {
         if (sub === 'parabens' || sub === 'parabéns') {
           const liga = !/^(deslig|nao)/.test(normalize(args[1] || ''));
           await setSetting('apuracao_parabens', liga ? 'sim' : 'nao');
-          await reply(liga ? '👏 Parabéns diário aos vistoriadores: *ligado*.' : '👏 Parabéns diário aos vistoriadores: *desligado*.');
+          await reply(liga ? '👏 Parabéns aos vistoriadores: *ligado*.' : '👏 Parabéns aos vistoriadores: *desligado*.');
           return true;
         }
         if (sub === 'alerta') {
