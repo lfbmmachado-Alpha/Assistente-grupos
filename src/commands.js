@@ -86,6 +86,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !persona ligar|desligar|ver — identidade e jeito de atender
 !posicao — respostas com posição (quem e quando) e compromissos com moradores · !posicao desligar · !direto responsavel Nome = Fulano
 !porque Nome — por que um grupo não teve sugestão · !reanalisar Nome — gera a sugestão agora
+!consulta — contas pagas, convenção e atas pelo Superlógica (via condo-bot) · !consulta contas Nome | pergunta
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -371,6 +372,45 @@ export async function handleCommand(msg, suggestionGroup) {
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
       await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto acompanhar 60 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
+      return true;
+    }
+
+    case 'consulta':
+    case 'consultas':
+    case 'sistema': {
+      // !consulta [ligar|desligar|limite N|<tipo> ligar|desligar] · !consulta contas|convencao|atas Nome | pergunta
+      const SIS = await import('./sistema.js');
+      const sub = normalize(args[0] || '').replace('convencao', 'convencao');
+      const tipo = sub === 'conta' ? 'contas' : sub === 'ata' ? 'atas' : sub;
+      if (!sub) { await reply(await SIS.textoStatus()); return true; }
+      if (/^(deslig|ligar|liga)/.test(sub)) {
+        await setSetting('consulta_sistema', /^deslig/.test(sub) ? 'nao' : 'sim');
+        await reply(await SIS.textoStatus()); return true;
+      }
+      if (sub === 'limite') {
+        const n = parseInt(args[1], 10);
+        if (!(n >= 0 && n <= 1000)) { await reply('Use: *!consulta limite 40* (consultas automáticas por dia; 0 = só quando você pedir)'); return true; }
+        await setSetting('consulta_limite', String(n)); await reply(await SIS.textoStatus()); return true;
+      }
+      if (SIS.TIPOS.includes(tipo)) {
+        const resto = args.slice(1).join(' ').trim();
+        if (/^(deslig|ligar|liga)/.test(normalize(resto))) { // quais tipos entram sozinhos nas sugestões
+          const atuais = new Set(await SIS.tiposAutomaticos());
+          if (/^deslig/.test(normalize(resto))) atuais.delete(tipo); else atuais.add(tipo);
+          await setSetting('consulta_tipos', [...atuais].join(',')); await reply(await SIS.textoStatus()); return true;
+        }
+        const [nomeC, ...pq] = resto.split('|');
+        const pergunta = pq.join('|').trim();
+        if (!nomeC.trim() || pergunta.length < 5) { await reply(`Use: *!consulta ${tipo} Nome do condomínio | pergunta*\nEx.: !consulta contas Josina | por que o síndico profissional veio 1.200 em novembro?`); return true; }
+        const r0 = await acharCondo(nomeC.trim());
+        if (r0.erro) { await reply(r0.erro); return true; }
+        if (!SIS.configurado()) { await reply(await SIS.textoStatus()); return true; }
+        await reply(`🔎 Consultando ${SIS.NOME[tipo]} de ${r0.condo.condo_name}...${tipo === 'atas' ? ' (atas levam alguns minutos)' : ''}`);
+        const r = await SIS.consultar({ tipo, condominio: r0.condo.condo_name, pergunta, origem: 'pedido' });
+        await reply(r.ok ? truncate(`📚 *${SIS.NOME[tipo]} — ${r.condominio}*\n\n${r.texto}`, 3900) : `📚 Não consegui consultar: ${r.erro}.`);
+        return true;
+      }
+      await reply(await SIS.textoStatus());
       return true;
     }
 

@@ -225,6 +225,7 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
   if (regras.length) partes.push(`\nREGRAS ENSINADAS PELO LUIZ (siga sempre):\n${regras.map((r) => `- ${r}`).join('\n')}`);
   partes.push(`\nDOSSIÊ DO CONDOMÍNIO:\n${dos || '(nada registrado)'}`);
   if (conhecimento.compromisso) partes.push(conhecimento.compromisso); // posicionamento: quem e quando a resposta pode prometer
+  if (conhecimento.sistema) partes.push(conhecimento.sistema); // fatos lidos agora no Superlógica (contas pagas, convenção, atas)
   if (conhecimento.perfil) partes.push(`\nPERFIL DO CONDOMÍNIO (estudo de todas as conversas, inclusive grupos internos: em grupo de moradores não revele o que for interno):\n${conhecimento.perfil}`);
   if (conhecimento.manual) partes.push(`\nMANUAL DA ALPHA PARA ESTE TIPO DE DEMANDA (casos reais da equipe em todos os condomínios):\n${conhecimento.manual}`);
   if (fatos.length) partes.push(`\nBASE DE CONHECIMENTO DO CONDOMÍNIO:\n${fatos.map((f) => `- ${f.fato}`).join('\n')}`);

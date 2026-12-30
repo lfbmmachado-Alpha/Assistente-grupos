@@ -58,6 +58,9 @@ conversas recentes, base de conhecimento e pendências.
   "quais têm mais ida extra ou mais pedido") se respondem com a seção TEMPO E DEMANDA POR CONDOMÍNIO dos dados. "Tempo" é o tempo no prédio;
   quando ajudar, mostre também as idas extras e as mensagens, que são trabalho que o relógio não mede. Se o período não foi dito, use este mês.
 - Se a medida pedida não existir nos dados, diga isso em UMA frase e responda com a medida mais próxima, dizendo qual é. Não troque a pergunta por outra.
+- Quando houver um bloco CONSULTA AO SISTEMA DA ALPHA (contas pagas, convenção ou atas lidas agora no Superlógica), a resposta parte dele: explique com
+  os meses, datas e valores como estão (ex.: "setembro ficou sem pagamento; outubro pagou setembro; novembro pagou outubro e novembro, por isso R$ 1.200").
+  Não invente o motivo do que aconteceu; e, se couber, termine com um texto curto que a equipe pode enviar ao morador.
 - Perguntas sobre a EQUIPE ("quantas vistorias o Carlos fez?", "quantas horas?", "quantas idas extras?", "quem está mais atrasado?",
   "como estão as leituras do Nathan?") se respondem com os DADOS DA OPERAÇÃO: dê os números (vistorias, idas extras, total de idas,
   horas em condomínio, jornada em campo, dias em campo, condomínios visitados, % do quadro, leituras, pedidos no vácuo), diga o período
@@ -191,11 +194,18 @@ export async function conversar(texto) {
     if (fs.length) material = `Base:\n${fs.slice(0, 80).map((f) => `- ${f.fato}`).join('\n')}\n\n${material}`;
     if (perfil) material = `Perfil do condomínio (estudo contínuo das conversas):\n${perfil}\n\n${material}`;
   } else material = await panorama(escopo, dias);
+  // contas pagas, convenção ou atas de UM condomínio: pergunta ao condo-bot (que lê o Superlógica)
+  let sistema = null;
+  // "Josina Pinto Coelho" também casa com um condomínio chamado só "Josina": vale o nome mais completo quando os outros cabem dentro dele
+  const maior = alvo.slice().sort((a, b) => (b.condo_name || '').length - (a.condo_name || '').length)[0];
+  const unico = alvo.length === 1 ? alvo[0] : (maior && alvo.every((c) => (maior.condo_name || '').toLowerCase().includes((c.condo_name || '').toLowerCase())) ? maior : null);
+  if (unico) { try { sistema = await (await import('./sistema.js')).paraConversa(texto, unico); } catch (e) { console.error('[sistema]', e.message); } }
   const entrada =
     `AGORA: ${hoje}\n` +
     `ESCOPO: ${escopo.length === 1 ? `condomínio ${escopo[0].condo_name} (todo o histórico guardado)` : `${escopo.length} condomínios acompanhados (últimos ${dias} dias)`}\n\n` +
     (historico.length ? `HISTÓRICO DA CONVERSA:\n${historico.map((h) => `LUIZ: ${h.p}\nVOCÊ: ${h.r}`).join('\n\n')}\n\n` : '') +
     `PERGUNTA DO LUIZ: ${texto}\n\n` +
+    (sistema?.ok ? `${(await import('./sistema.js')).blocoConversa(sistema)}\n\n` : '') +
     `DADOS DA OPERAÇÃO:\n${await dadosOperacionais(texto).catch((e) => `(indisponível: ${e.message})`)}\n\n` +
     `MATERIAL DOS GRUPOS:\n${material}`;
 
@@ -205,6 +215,10 @@ export async function conversar(texto) {
   entre aspas), como terminou e se a Alpha se posicionou. Diga o período coberto. Se não houver nada sobre o que foi perguntado, diga isso.` : ''), entrada);
   // WhatsApp: negrito é com um asterisco; "**" aparece como asterisco solto na tela
   resposta = String(resposta || '').replace(/\*{2,}/g, '*');
+  if (sistema) {
+    const { NOME } = await import('./sistema.js');
+    resposta += sistema.ok ? `\n\n📚 _Consultei o sistema (${NOME[sistema.tipo]} — ${sistema.condominio})._` : `\n\n📚 _Tentei consultar o sistema (${NOME[sistema.tipo] || sistema.tipo}) e não consegui: ${sistema.erro}._`;
+  }
   await setSetting('conversa', JSON.stringify([...historico, { p: texto.slice(0, 500), r: resposta.slice(0, 1500) }].slice(-6)));
   return { resposta, escopo: escopo.length === 1 ? escopo[0].condo_name : null, total: escopo.length };
 }

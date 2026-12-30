@@ -390,6 +390,15 @@ export async function executarAnalise(chat, msgs, opc = {}) {
     console.log(`[análise] "${chat.name}" → equipe conversando, sem resposta sugerida`);
   }
 
+  // Consulta ao sistema (condo-bot → Superlógica): o morador perguntou de um valor/conta ou de uma regra? os fatos entram na 2ª leitura
+  if (a.sugestao) {
+    try {
+      const SIS = await import('./sistema.js');
+      const cs = await SIS.paraSugestao(chat, novas);
+      if (cs) { a.consulta = cs; if (cs.ok) conhecimento.sistema = SIS.blocoDe(cs); console.log(`[sistema] "${chat.name}" → ${cs.tipo}: ${cs.ok ? 'ok' : cs.erro}`); }
+    } catch (e) { console.error('[sistema]', e.message); }
+  }
+
   // Segunda leitura, só para o que precisa de resposta: tenta RESOLVER (dossiê do condomínio, casos parecidos, correções da equipe)
   if (a.sugestao && (await resolutivoLigado())) {
     try {
@@ -460,6 +469,7 @@ async function notificar(chat, novas, a) {
     (a.nota_interna ? `\n\n🔎 _${a.nota_interna}_` : '') +
     (a.falta_saber ? `\n\n❓ _Falta eu saber: ${a.falta_saber}_` : '') +
     (a.sugestao ? await linhaCompromisso(chat, a) : '') +
+    (a.consulta ? (await import('./sistema.js')).linhaCartao(a.consulta) : '') +
     (a.sugestao ? '\n\n💬 Sugestão na próxima mensagem 👇' : '');
 
   await sendToSuggestionGroup(cabecalho);

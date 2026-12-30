@@ -61,6 +61,7 @@ export async function tentarRespostaDireta(chat, novas, a) {
   const texto = novas.map((m) => m.text).join('\n');
   if (SENSIVEL.test(texto) || SENSIVEL.test(a.sugestao)) return segura('assunto sensível (cobrança, jurídico, segurança, multa ou conflito): só com a equipe');
   if (PROMESSA.test(a.sugestao)) return segura('a resposta prometia algo ou afirmava uma providência que eu não tomei (contato com empresa/concessionária, agendamento, diagnóstico): revisar antes de enviar');
+  if (a.consulta?.ok) return segura('a resposta usa dados consultados no sistema (contas, convenção ou atas): sempre passa por revisão antes de ir ao grupo');
   // posicionamento: nada de retorno vago, e o dia prometido tem de ser o do sistema (ou o de um compromisso já aberto)
   const POS = await import('./posicao.js');
   let comp = null, jaAbertos = [];
