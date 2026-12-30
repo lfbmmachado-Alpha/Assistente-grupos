@@ -87,7 +87,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !posicao — respostas com posição (quem e quando) e compromissos com moradores · !posicao desligar · !direto responsavel Nome = Fulano
 !porque Nome — por que um grupo não teve sugestão · !reanalisar Nome — gera a sugestão agora
 !consulta — contas pagas, convenção e atas pelo Superlógica (via condo-bot) · !consulta contas Nome | pergunta
-!chamados [hoje|ontem|semana passada|mês|tudo] — abertos, resolvidos, por profissional e por condomínio
+!chamados [hoje|ontem|semana passada|mês|tudo] [Nome] — abertos, resolvidos, por profissional e por condomínio · ou pergunte em texto: quantos chamados para o Carlos?
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -465,7 +465,7 @@ export async function handleCommand(msg, suggestionGroup) {
     case 'numeros':
     case 'números':
     case 'indicadores': {
-      // !chamados [hoje|ontem|semana|semana passada|mês|tudo] — abertos, resolvidos, por profissional e por condomínio (só gestores)
+      // !chamados [hoje|ontem|semana|semana passada|mês|tudo] [profissional ou condomínio] — abertos, resolvidos, por profissional e por condomínio (só gestores)
       { const adm = await getList('admins'); const ids = [msg.authorJid, msg.authorAlt].map((j) => String(j || '').split('@')[0].split(':')[0].replace(/\D/g, '')).filter(Boolean);
         if (!msg.fromMe && !ids.some((i) => adm.includes(i))) { await reply('🔒 Os números de chamados são restritos aos gestores autorizados.'); return true; } }
       const { textoIndicadores } = await import('./indicadores.js');

@@ -227,6 +227,11 @@ export async function conversar(texto, opc = {}) {
   return { resposta, escopo: escopo.length === 1 ? escopo[0].condo_name : null, total: escopo.length };
 }
 
+// resposta dada fora do modelo (contagem de chamados) também entra no histórico, para a pergunta de continuação fazer sentido
+export async function registrarConversa(p, r) {
+  await setSetting('conversa', JSON.stringify([...(await getConversa()), { p: String(p).slice(0, 500), r: String(r).slice(0, 1500) }].slice(-6)));
+}
+
 export async function limparConversa() {
   await setSetting('conversa', '[]');
 }

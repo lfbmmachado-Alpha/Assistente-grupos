@@ -15,7 +15,7 @@ import { registrarExemplo, exemplosPara, fatosDo, docsDo } from './knowledge.js'
 import { processarVisita, vistoriadorPeloNome, AVISO_VISITA, assinatura } from './visitas.js';
 import { situacaoEstudo } from './estudo.js';
 import { tratarResposta, perguntarNaoIdentificados, respostaVinculos } from './identificar.js';
-import { conversar } from './consulta.js';
+import { conversar, registrarConversa } from './consulta.js';
 import { talvezRefinar, registrarSugestao, registrarEnviado } from './sugestoes.js';
 import { aprenderEquipePelaAssinatura, revisarEmBreve } from './pendencias.js';
 import { registrarLista } from './leituras.js';
@@ -146,10 +146,15 @@ async function processar(d) {
         return;
       }
       console.log(`[conversa] pergunta: ${msg.text.slice(0, 80)}`);
-      await sendToSuggestionGroup('🔎 Analisando…');
       // números da apuração (chamados por profissional e por condomínio) só entram na conversa quando quem pergunta é gestor
       const adm = await getList('admins');
       const gestor = msg.fromMe || [msg.authorJid, msg.authorAlt].map((j) => digitos(j)).filter(Boolean).some((i) => adm.includes(i));
+      // contagem de chamados ("quantos chamados para o Carlos?", "qual condomínio abriu mais?"): a conta responde na hora, sem passar pelo modelo
+      if (gestor) {
+        const direta = await (await import('./indicadores.js')).respostaDireta(msg.text).catch((e) => { console.error('[conversa] chamados', e.message); return null; });
+        if (direta) { await sendToSuggestionGroup(direta); await registrarConversa(msg.text, direta).catch(() => {}); console.log('[conversa] respondida pela contagem de chamados'); return; }
+      }
+      await sendToSuggestionGroup('🔎 Analisando…');
       const r = await conversar(msg.text, { gestor });
       console.log(`[conversa] respondida (${r.total} condomínio(s))`);
       await sendToSuggestionGroup(`🤖 ${r.resposta}`);
