@@ -54,6 +54,9 @@ conversas recentes, base de conhecimento e pendências.
   A PRIMEIRA frase já é a resposta, com o nome e o número ("O condomínio que mais tomou tempo do time neste mês foi o X: 9h40 no prédio em 11 idas.").
   Depois, os 5 primeiros em lista e, em duas ou três linhas, O PORQUÊ (o que puxa o tempo: idas extras e seus motivos, volume de pedidos, quem vai)
   e o que você faria a respeito. Releia antes de enviar: a primeira frase responde literalmente à pergunta? A frase faz sentido?
+- "Quantos chamados foram abertos ou resolvidos (hoje, ontem, essa semana)?", "por profissional", "qual condomínio abriu ou resolveu mais?" se respondem
+  com a seção CHAMADOS: o número primeiro e, se pedirem, a lista curta. Não confunda com vistorias nem com mensagens. Se a seção CHAMADOS não estiver
+  nos dados, diga que esses números são restritos aos gestores e que o comando é !chamados.
 - Perguntas sobre CONDOMÍNIOS e esforço do time ("qual condomínio demanda mais tempo", "qual dá mais trabalho", "onde vamos mais",
   "quais têm mais ida extra ou mais pedido") se respondem com a seção TEMPO E DEMANDA POR CONDOMÍNIO dos dados. "Tempo" é o tempo no prédio;
   quando ajudar, mostre também as idas extras e as mensagens, que são trabalho que o relógio não mede. Se o período não foi dito, use este mês.
@@ -179,7 +182,7 @@ async function buscaProfunda(condo, pergunta) {
   };
 }
 
-export async function conversar(texto) {
+export async function conversar(texto, opc = {}) {
   const condos = await listCondos();
   const alvo = citados(texto, condos);
   const escopo = alvo.length === 1 ? alvo : condos;
@@ -207,7 +210,7 @@ export async function conversar(texto) {
     (historico.length ? `HISTÓRICO DA CONVERSA:\n${historico.map((h) => `LUIZ: ${h.p}\nVOCÊ: ${h.r}`).join('\n\n')}\n\n` : '') +
     `PERGUNTA DO LUIZ: ${texto}\n\n` +
     (sistema?.ok ? `${(await import('./sistema.js')).blocoConversa(sistema)}\n\n` : '') +
-    `DADOS DA OPERAÇÃO:\n${await dadosOperacionais(texto).catch((e) => `(indisponível: ${e.message})`)}\n\n` +
+    `DADOS DA OPERAÇÃO:\n${await dadosOperacionais(texto, { gestor: !!opc.gestor }).catch((e) => `(indisponível: ${e.message})`)}\n\n` +
     `MATERIAL DOS GRUPOS:\n${material}`;
 
   let resposta = await gerarTexto(INSTR_CONVERSA + (alvo.length === 1 ? `

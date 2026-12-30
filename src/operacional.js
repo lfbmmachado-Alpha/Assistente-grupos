@@ -96,7 +96,7 @@ async function porCondominio(ps, vis, itens, ref) {
   return blocos.join('\n') + '\n';
 }
 
-export async function dadosOperacionais(pergunta = '') {
+export async function dadosOperacionais(pergunta = '', opc = {}) {
   const ps = periodos();
   const { itens, vistoriadores } = await universo();
   const minIni = ps.reduce((a, p) => (p.ini < a ? p.ini : a), new Date());
@@ -123,6 +123,9 @@ export async function dadosOperacionais(pergunta = '') {
   // 0b) POR CONDOMÍNIO. Faltava: "qual condomínio demanda mais tempo do time?" foi respondido com nomes de vistoriadores (29/12/2026),
   // porque o tempo só existia somado por pessoa.
   try { partes.push(await porCondominio(ps, vis, itens, ref)); } catch (e) { console.error('[operacional] por condomínio', e.message); }
+
+  // 0c) CHAMADOS: abertos e resolvidos por período, por profissional e por condomínio (30/12/2026). Só para gestor, como a apuração.
+  if (opc.gestor) { try { const c = await (await import('./indicadores.js')).blocoConversa(); if (c) partes.push(c); } catch (e) { console.error('[operacional] chamados', e.message); } }
 
   // 1) vistorias e idas por pessoa, nos 4 períodos
   partes.push('VISTORIAS E IDAS POR PESSOA (quem foi ao condomínio). "horas em condomínio" = soma do tempo dentro dos condomínios; ' +

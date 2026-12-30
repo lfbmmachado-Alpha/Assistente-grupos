@@ -147,7 +147,10 @@ async function processar(d) {
       }
       console.log(`[conversa] pergunta: ${msg.text.slice(0, 80)}`);
       await sendToSuggestionGroup('🔎 Analisando…');
-      const r = await conversar(msg.text);
+      // números da apuração (chamados por profissional e por condomínio) só entram na conversa quando quem pergunta é gestor
+      const adm = await getList('admins');
+      const gestor = msg.fromMe || [msg.authorJid, msg.authorAlt].map((j) => digitos(j)).filter(Boolean).some((i) => adm.includes(i));
+      const r = await conversar(msg.text, { gestor });
       console.log(`[conversa] respondida (${r.total} condomínio(s))`);
       await sendToSuggestionGroup(`🤖 ${r.resposta}`);
     } catch (e) {
