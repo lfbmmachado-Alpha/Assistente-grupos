@@ -49,6 +49,53 @@ function resumo(vis) {
   return por;
 }
 
+// Quanto cada CONDOMÍNIO consome do time: tempo dentro do prédio, idas (as extras são o que foge da rotina) e volume de pedidos no WhatsApp.
+async function porCondominio(ps, vis, itens, ref) {
+  const resp = new Map(itens.filter((i) => i.condo_key).map((i) => [i.condo_key, i.vistoriador]));
+  const curto = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  const blocos = ['TEMPO E DEMANDA POR CONDOMÍNIO — use ESTA seção quando a pergunta for sobre CONDOMÍNIOS ("qual condomínio toma mais tempo", "qual dá mais trabalho",\n' +
+    '"onde vamos mais", "quais têm mais ida extra", "qual tem mais pedido"). A lista já vem em ordem: 1º o que mais consumiu tempo do time dentro do prédio.\n' +
+    '"tempo no prédio" = soma das permanências com entrada e saída registradas ("*" = parte com saída estimada); "ida extra" = ida além da vistoria da semana;\n' +
+    '"msgs de moradores" = mensagens de moradores e síndico nos grupos do condomínio; "respostas da equipe" = mensagens da Alpha nesses grupos; "fichas" = pendências abertas no período.'];
+  for (const p of [ps[2], ps[0], ps[3]]) { // este mês, esta semana, mês passado
+    const por = new Map();
+    const de = (k, nome) => { if (!por.has(k)) por.set(k, { nome, vist: 0, extra: 0, min: 0, est: 0, semHora: 0, pessoas: new Set(), motivos: [], msgs: 0, equipe: 0, fichas: 0 }); const x = por.get(k); if (nome && !x.nome) x.nome = nome; return x; };
+    for (const v of vis.filter((v) => ref(v) >= p.ini && ref(v) < p.fim)) {
+      const x = de(v.condo_key, v.condo_nome);
+      if (v.tipo === 'ordinaria') x.vist++; else { x.extra++; if (v.motivo && !/^vistoria$/i.test(v.motivo.trim())) x.motivos.push(curto(v.motivo, 45)); }
+      if (v.vistoriador) x.pessoas.add(v.vistoriador.split(' ')[0]);
+      if (v.entrada && v.saida && v.origem !== 'lista') { const m = Math.max(0, (new Date(v.saida) - new Date(v.entrada)) / 60000); x.min += m; if (v.saida_estimada) x.est += m; } else x.semHora++;
+    }
+    try {
+      const r = (await q(`SELECT c.condo_key, MAX(c.condo_name) AS nome, COUNT(*) FILTER (WHERE NOT m.from_me)::int AS msgs,
+                                 COUNT(*) FILTER (WHERE m.from_me AND COALESCE(m.author_name,'') <> 'Assistente virtual (IA)')::int AS equipe
+                          FROM messages m JOIN chats c ON c.jid = m.chat_jid
+                          WHERE c.condo_key IS NOT NULL AND c.kind IN ('moradores','sindico','conselho') AND m.ts >= $1 AND m.ts < $2 GROUP BY c.condo_key`, [p.ini, p.fim])).rows;
+      for (const m of r) { const x = de(m.condo_key, m.nome); x.msgs = m.msgs; x.equipe = m.equipe; }
+    } catch {}
+    try {
+      const r = (await q(`SELECT condo_key, MAX(condo_nome) AS nome, COUNT(*)::int AS n FROM demandas WHERE aberta_em >= $1 AND aberta_em < $2 AND condo_key IS NOT NULL GROUP BY condo_key`, [p.ini, p.fim])).rows;
+      for (const d of r) de(d.condo_key, d.nome).fichas = d.n;
+    } catch {}
+    const lista = [...por.entries()].map(([k, x]) => ({ k, ...x })).filter((x) => x.nome)
+      .sort((a, b) => b.min - a.min || (b.vist + b.extra) - (a.vist + a.extra) || b.msgs - a.msgs);
+    if (!lista.length) { blocos.push(`\n${p.nome.toUpperCase()}: sem dados por condomínio.`); continue; }
+    const totMin = lista.reduce((t, x) => t + x.min, 0);
+    const corte = p.id === 'mes' ? 40 : 15;
+    blocos.push(`\n${p.nome.toUpperCase()} — ${lista.length} condomínio(s) com atividade; tempo total do time dentro dos prédios: ${horas(totMin)}. Do que mais consumiu tempo para o que menos:\n` +
+      lista.slice(0, corte).map((x, i) =>
+        `  ${i + 1}º ${x.nome} (responsável: ${resp.get(x.k) || '—'}): ${horas(x.min)} no prédio${x.est ? ` (${horas(x.est)}*)` : ''}${totMin ? `, ${Math.round((x.min / totMin) * 100)}% do tempo do time` : ''}; ` +
+        `${x.vist + x.extra} ida(s) = ${x.vist} vistoria(s) + ${x.extra} extra(s)${x.semHora ? ` (${x.semHora} sem horário)` : ''}; foram: ${[...x.pessoas].join(', ') || '—'}; ` +
+        `${x.msgs} msgs de moradores, ${x.equipe} respostas da equipe, ${x.fichas} ficha(s)` +
+        (x.motivos.length ? `; motivos das extras: ${[...new Set(x.motivos)].slice(-3).join(' | ')}` : '')).join('\n') +
+      (lista.length > corte ? `\n  … e mais ${lista.length - corte} com menos tempo.` : ''));
+    // outras duas ordens prontas: a IA não precisa reordenar de cabeça
+    const top = (f, rot) => { const l = [...lista].sort((a, b) => f(b) - f(a)).filter((x) => f(x) > 0).slice(0, 8); return l.length ? `  Mais ${rot}: ${l.map((x) => `${x.nome} (${f(x)})`).join(', ')}` : ''; };
+    blocos.push([top((x) => x.extra, 'idas extras'), top((x) => x.msgs, 'mensagens de moradores'), top((x) => x.fichas, 'fichas abertas')].filter(Boolean).join('\n'));
+  }
+  return blocos.join('\n') + '\n';
+}
+
 export async function dadosOperacionais(pergunta = '') {
   const ps = periodos();
   const { itens, vistoriadores } = await universo();
@@ -73,6 +120,10 @@ export async function dadosOperacionais(pergunta = '') {
     }
     partes.push('Ao responder "quantas vistorias hoje/ontem": toda ida ao condomínio é trabalho feito. Informe o total de idas e separe vistoria da semana de ida extra; nunca responda "nenhuma" se houver idas extras.\n');
   }
+  // 0b) POR CONDOMÍNIO. Faltava: "qual condomínio demanda mais tempo do time?" foi respondido com nomes de vistoriadores (29/12/2026),
+  // porque o tempo só existia somado por pessoa.
+  try { partes.push(await porCondominio(ps, vis, itens, ref)); } catch (e) { console.error('[operacional] por condomínio', e.message); }
+
   // 1) vistorias e idas por pessoa, nos 4 períodos
   partes.push('VISTORIAS E IDAS POR PESSOA (quem foi ao condomínio). "horas em condomínio" = soma do tempo dentro dos condomínios; ' +
     '"jornada em campo" = da 1ª entrada à última saída de cada dia, somada; "*" = parte com saída estimada (10 min após a última mensagem).');

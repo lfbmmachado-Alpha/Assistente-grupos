@@ -109,6 +109,8 @@ setInterval(() => alertaSemanal().catch((e) => console.error('[visita]', e.messa
 // Envios programados (ex.: relatório do Kesse no grupo dele às 19h)
 setInterval(() => import('./direto.js').then((D) => D.rodarAcompanhamentos()).catch((e) => console.error('[direto]', e.message)), 60 * 1000);
 setInterval(() => import('./direto.js').then((D) => D.rodarInsistencias()).catch((e) => console.error('[direto]', e.message)), 60 * 1000);
+// posicionamento: compromissos com moradores (quem vai e quando) — confere o prazo e cobra a equipe, nunca o morador
+setInterval(() => import('./posicao.js').then((P) => P.verificarCompromissos()).catch((e) => console.error('[posição]', e.message)), 5 * 60 * 1000);
 setInterval(() => rodarEnvios().catch((e) => console.error('[envio]', e.message)), 60 * 1000);
 // leituras: aviso da semana (segunda 07:30) e resumo diário (17:30) nos grupos dos líderes
 setInterval(() => rodarAvisosLeituras().catch((e) => console.error('[leituras]', e.message)), 60 * 1000);

@@ -224,6 +224,7 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
   ];
   if (regras.length) partes.push(`\nREGRAS ENSINADAS PELO LUIZ (siga sempre):\n${regras.map((r) => `- ${r}`).join('\n')}`);
   partes.push(`\nDOSSIÊ DO CONDOMÍNIO:\n${dos || '(nada registrado)'}`);
+  if (conhecimento.compromisso) partes.push(conhecimento.compromisso); // posicionamento: quem e quando a resposta pode prometer
   if (conhecimento.perfil) partes.push(`\nPERFIL DO CONDOMÍNIO (estudo de todas as conversas, inclusive grupos internos: em grupo de moradores não revele o que for interno):\n${conhecimento.perfil}`);
   if (conhecimento.manual) partes.push(`\nMANUAL DA ALPHA PARA ESTE TIPO DE DEMANDA (casos reais da equipe em todos os condomínios):\n${conhecimento.manual}`);
   if (fatos.length) partes.push(`\nBASE DE CONHECIMENTO DO CONDOMÍNIO:\n${fatos.map((f) => `- ${f.fato}`).join('\n')}`);
@@ -244,7 +245,10 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
   if (interno.length) {
     partes.push(`\nCONTEXTO INTERNO (grupos de síndico/conselho; não revelar na sugestão):\n${interno.slice(-40).map(linha).join('\n')}`);
   }
-  const r = await gerarJSON(INSTR + (conhecimento.persona || ''), partes.join('\n'), { tarefa: 'Sugestões (resposta resolutiva)', pensar: true });
+  // posicionamento ligado: as regras antigas de "vou verificar e retornar" / "não prometa" dão lugar ao compromisso com pessoa e dia
+  let instr = INSTR;
+  if (conhecimento.compromisso) { const { ajustarInstrucao } = await import('./posicao.js'); instr = ajustarInstrucao(INSTR, { campo: true }); }
+  const r = await gerarJSON(instr + (conhecimento.persona || ''), partes.join('\n'), { tarefa: 'Sugestões (resposta resolutiva)', pensar: true });
   if (!r?.sugestao || String(r.sugestao).trim().length < 20) return null;
   return {
     sugestao: String(r.sugestao).trim(),
@@ -253,6 +257,7 @@ export async function resolver({ chat, historico, novas, interno = [], conhecime
     falta_saber: String(r.falta_saber || '').trim(),
     envio_direto: { pode: r.envio_direto?.pode === true, motivo: String(r.envio_direto?.motivo || '').trim() },
     chamado: { abrir: r.chamado?.abrir === true, resumo: String(r.chamado?.resumo || '').trim() },
+    compromisso: { tipo: String(r.compromisso?.tipo || 'nenhum').trim().toLowerCase(), o_que: String(r.compromisso?.o_que || '').trim() },
     usou: { dossie: !!dos, casos: casos.length, correcoes: corr.length },
   };
 }

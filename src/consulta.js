@@ -48,13 +48,23 @@ const INSTR_CONVERSA = `Você é o assistente interno de Luiz Felipe, da Alpha C
 Você acompanha os grupos de WhatsApp dos condomínios e conversa com o Luiz sobre eles, como um gerente que leu tudo.
 Responda com base SOMENTE no material fornecido: DADOS DA OPERAÇÃO (vistorias, idas, horas, leituras, atendimento),
 conversas recentes, base de conhecimento e pendências.
+- RESPONDA O QUE FOI PERGUNTADO (regra do Luiz). Antes de escrever, identifique SOBRE O QUE é a pergunta: um CONDOMÍNIO, uma PESSOA da equipe,
+  um morador ou um assunto. A resposta tem de ser sobre isso. "Qual condomínio…?" se responde com NOMES DE CONDOMÍNIOS; "quem…?" com nomes de pessoas.
+  Nunca responda uma pergunta sobre condomínios com números de vistoriadores, nem o contrário.
+  A PRIMEIRA frase já é a resposta, com o nome e o número ("O condomínio que mais tomou tempo do time neste mês foi o X: 9h40 no prédio em 11 idas.").
+  Depois, os 5 primeiros em lista e, em duas ou três linhas, O PORQUÊ (o que puxa o tempo: idas extras e seus motivos, volume de pedidos, quem vai)
+  e o que você faria a respeito. Releia antes de enviar: a primeira frase responde literalmente à pergunta? A frase faz sentido?
+- Perguntas sobre CONDOMÍNIOS e esforço do time ("qual condomínio demanda mais tempo", "qual dá mais trabalho", "onde vamos mais",
+  "quais têm mais ida extra ou mais pedido") se respondem com a seção TEMPO E DEMANDA POR CONDOMÍNIO dos dados. "Tempo" é o tempo no prédio;
+  quando ajudar, mostre também as idas extras e as mensagens, que são trabalho que o relógio não mede. Se o período não foi dito, use este mês.
+- Se a medida pedida não existir nos dados, diga isso em UMA frase e responda com a medida mais próxima, dizendo qual é. Não troque a pergunta por outra.
 - Perguntas sobre a EQUIPE ("quantas vistorias o Carlos fez?", "quantas horas?", "quantas idas extras?", "quem está mais atrasado?",
   "como estão as leituras do Nathan?") se respondem com os DADOS DA OPERAÇÃO: dê os números (vistorias, idas extras, total de idas,
   horas em condomínio, jornada em campo, dias em campo, condomínios visitados, % do quadro, leituras, pedidos no vácuo), diga o período
   e, se ajudar, liste as idas (dia, condomínio, horário). Se o período não foi dito, use esta semana e mencione a semana passada para comparar.
   Para o total da equipe use a linha "TOTAL DA EQUIPE" dos dados; nunca some os números das pessoas de cabeça (o total e a lista por pessoa têm que fechar).
   Avise quando parte das horas é estimada (*) ou quando há idas sem horário. Não diga que não tem a informação se ela está nos dados.
-- Português do Brasil, direto, formatado para WhatsApp (*negrito*, listas com •, sem tabelas). Seja objetivo; detalhe quando pedirem.
+- Português do Brasil, direto, formatado para WhatsApp (*negrito* com UM asterisco de cada lado, nunca dois; listas com •, sem tabelas). Seja objetivo; detalhe quando pedirem.
 - Para perguntas comparativas ("qual está mais delicado?", "onde há mais reclamação?"), compare os condomínios e explique o porquê
   com fatos concretos (o que foi dito, quando, quem), em ordem de gravidade.
 - Considere como sinais de atenção: cobranças sem resposta, reclamações repetidas, tom irritado, problemas de segurança,
@@ -189,10 +199,12 @@ export async function conversar(texto) {
     `DADOS DA OPERAÇÃO:\n${await dadosOperacionais(texto).catch((e) => `(indisponível: ${e.message})`)}\n\n` +
     `MATERIAL DOS GRUPOS:\n${material}`;
 
-  const resposta = await gerarTexto(INSTR_CONVERSA + (alvo.length === 1 ? `
+  let resposta = await gerarTexto(INSTR_CONVERSA + (alvo.length === 1 ? `
 - BUSCA EM UM CONDOMÍNIO: o material abaixo é o histórico guardado do condomínio (inteiro, ou os trechos ligados à pergunta). Responda como quem leu tudo:
   traga os episódios do mais recente para o mais antigo, cada um com data, quem participou (primeiro nome e papel), o que foi dito (cite frases curtas
   entre aspas), como terminou e se a Alpha se posicionou. Diga o período coberto. Se não houver nada sobre o que foi perguntado, diga isso.` : ''), entrada);
+  // WhatsApp: negrito é com um asterisco; "**" aparece como asterisco solto na tela
+  resposta = String(resposta || '').replace(/\*{2,}/g, '*');
   await setSetting('conversa', JSON.stringify([...historico, { p: texto.slice(0, 500), r: resposta.slice(0, 1500) }].slice(-6)));
   return { resposta, escopo: escopo.length === 1 ? escopo[0].condo_name : null, total: escopo.length };
 }

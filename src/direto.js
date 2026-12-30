@@ -61,6 +61,16 @@ export async function tentarRespostaDireta(chat, novas, a) {
   const texto = novas.map((m) => m.text).join('\n');
   if (SENSIVEL.test(texto) || SENSIVEL.test(a.sugestao)) return segura('assunto sensível (cobrança, jurídico, segurança, multa ou conflito): só com a equipe');
   if (PROMESSA.test(a.sugestao)) return segura('a resposta prometia algo ou afirmava uma providência que eu não tomei (contato com empresa/concessionária, agendamento, diagnóstico): revisar antes de enviar');
+  // posicionamento: nada de retorno vago, e o dia prometido tem de ser o do sistema (ou o de um compromisso já aberto)
+  const POS = await import('./posicao.js');
+  let comp = null, jaAbertos = [];
+  if (await POS.ligado()) {
+    if (POS.VAGO.test(a.sugestao)) return segura('a resposta era um retorno vago ("estamos verificando", "sigo acompanhando"), sem dizer quem cuida e quando');
+    const hoje = POS.diaBR();
+    jaAbertos = await POS.abertos(chat.condo_key).catch(() => []);
+    comp = POS.conferir(a.compromisso, a.sugestao, { hoje, dias: [POS.proximoDiaUtil(hoje), ...jaAbertos.map((c) => c.para)] });
+    if (comp && !comp.diaOk) return segura(`a resposta prometia "${comp.dia}", que não é o dia padrão do compromisso (${POS.textoDia(POS.proximoDiaUtil(hoje), hoje)}): confira o dia antes de enviar`);
+  }
   if (a.categoria === 'financeiro' && /(unidade|apto|apartamento|meu boleto|minha taxa|valor)/i.test(texto)) return segura('assunto financeiro de uma unidade: responder no privado');
   // alguém da equipe respondeu enquanto a IA pensava?
   const ultimaTs = new Date(novas[novas.length - 1].ts).getTime();
@@ -77,14 +87,31 @@ export async function tentarRespostaDireta(chat, novas, a) {
   // guarda a própria resposta no histórico (o webhook ignora o que a IA envia)
   await saveMessage({ id, chatJid: chat.jid, ts: new Date(), authorJid: null, authorName: 'Assistente virtual (IA)', fromMe: true, kind: chat.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
   const pede = msg.replace(/tudo bem\?/gi, '');
-  if (pede.includes('?') && !/confirmad[oa]|equipe respons[aá]vel j[aá] foi avisada|avisei a equipe/i.test(pede)) await agendarInsistencia(chat, id).catch(() => {});
+  if (!comp && pede.includes('?') && !/confirmad[oa]|equipe respons[aá]vel j[aá] foi avisada|avisei a equipe/i.test(pede)) await agendarInsistencia(chat, id).catch(() => {});
   else await cancelarInsistencia(chat.jid).catch(() => {});
   const autor = novas[0].author_name || 'Morador';
+  // o que eu prometi vira tarefa para o responsável (só se for promessa nova: repetir o combinado não abre outra)
+  const reg = await registrarCompromisso(chat, comp, jaAbertos, { autor, texto, resumo: a.resumo, jid: novas[0].author_jid });
   await sendToSuggestionGroup(
     `🤖✅ *Respondi direto no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${autor}:*\n${truncate(texto, 500)}\n\n💬 *Minha resposta:*\n${truncate(msg, 1500)}` +
+    (reg?.linha ? `\n\n${reg.linha}` : '') +
     (a.acao_interna ? `\n\n🛠️ *Para resolver:* ${a.acao_interna}` : '') + (a.nota_interna ? `\n\n🔎 _${a.nota_interna}_` : '') +
     `\n\n_Parar tudo: !direto parar_`);
-  return { enviado: true };
+  return { enviado: true, compromisso: reg?.novo ? reg.c : null };
+}
+
+// Compromisso dito no grupo → tarefa para a equipe. Promessa não declarada que só repete o que já está combinado não abre outra.
+async function registrarCompromisso(chat, comp, jaAbertos, { autor, texto, resumo, jid }) {
+  if (!comp) return null;
+  try {
+    const POS = await import('./posicao.js');
+    if (!comp.declarado && jaAbertos.some((c) => c.tipo === comp.tipo)) return null;
+    const fone = /@s\.whatsapp\.net$/.test(String(jid || '')) ? `+${String(jid).split('@')[0].split(':')[0].replace(/\D/g, '')}` : '';
+    const c = await POS.registrar(chat, { tipo: comp.tipo, o_que: comp.o_que || truncate(String(resumo || texto).replace(/\s+/g, ' '), 120) }, { morador: autor, texto, fone });
+    if (c.repetido) return { c, novo: false };
+    const hoje = POS.diaBR();
+    return { c, novo: true, linha: `📌 *Compromisso assumido:* ${POS.descreve(c, hoje)}${c.somado ? ' (somado à ida já combinada)' : ''}. Mandei a tarefa para a equipe; se o dia mudar, é só responderem a ela que eu aviso os moradores.` };
+  } catch (e) { console.error('[posição] registro', e.message); return null; }
 }
 
 export async function ligarDireto(condoKey, ligar) {
@@ -144,8 +171,10 @@ export async function retornoCortesia(chat, novas, historico) {
   const l = (m) => `[${hora(m.ts)}] ${m.author_name === NOME ? 'VOCÊ (assistente)' : m.from_me ? `EQUIPE ALPHA (${m.author_name || ''})` : m.author_name || 'Morador'}: ${String(m.text).slice(0, 600)}`;
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', weekday: 'long', hour: '2-digit', minute: '2-digit' });
   const { textoPersona } = await import('./persona.js');
-  const r = await gerarJSON(INSTR_CORTESIA + (await textoPersona({ direto: true })),
-    `HORÁRIO: ${agora}\nCONDOMÍNIO: ${chat.condo_name || ''}\n\nCONVERSA RECENTE:\n${historico.slice(-12).map(l).join('\n')}\n\n` +
+  const POS = await import('./posicao.js');
+  const bloco = await POS.blocoCompromisso(chat, { direto: true }).catch(() => '');
+  const r = await gerarJSON((bloco ? POS.ajustarInstrucao(INSTR_CORTESIA, { campo: true }) : INSTR_CORTESIA) + (await textoPersona({ direto: true })),
+    `HORÁRIO: ${agora}\nCONDOMÍNIO: ${chat.condo_name || ''}${bloco ? `\n${bloco}` : ''}\n\nCONVERSA RECENTE:\n${historico.slice(-12).map(l).join('\n')}\n\n` +
     `MENSAGEM QUE ACABOU DE CHEGAR${citou ? ' (respondendo à sua mensagem)' : ''}:\n${novas.map(l).join('\n')}\n\n` +
     `EXEMPLOS DO FUNCIONÁRIO DE REFERÊNCIA (${ref}):\n${ex.join('\n') || '(sem exemplos guardados: seja cordial e simples)'}`,
     { tarefa: 'Resposta direta (retorno ao morador)' });
@@ -154,15 +183,28 @@ export async function retornoCortesia(chat, novas, historico) {
     await sendToSuggestionGroup(`⏸️ *${chat.condo_name || chat.condo_key}:* ${novas[0].author_name || 'morador'} respondeu ("${truncate(texto, 200)}") e eu não respondi sozinha porque meu texto prometia algo ou tocava em assunto sensível. Sugestão para revisar:\n\n${truncate(String(r.texto), 900)}`).catch(() => {});
     return { enviado: false };
   }
+  let comp = null, jaAbertos = [];
+  if (bloco) {
+    const hoje = POS.diaBR();
+    jaAbertos = await POS.abertos(chat.condo_key).catch(() => []);
+    comp = POS.conferir(r.compromisso, r.texto, { hoje, dias: [POS.proximoDiaUtil(hoje), ...jaAbertos.map((c) => c.para)] });
+    if (POS.VAGO.test(r.texto) || (comp && !comp.diaOk)) {
+      await sendToSuggestionGroup(`⏸️ *${chat.condo_name || chat.condo_key}:* ${novas[0].author_name || 'morador'} respondeu ("${truncate(texto, 200)}") e eu não respondi sozinha porque meu texto ${comp && !comp.diaOk ? `prometia um dia fora do padrão ("${comp.dia}")` : 'era um retorno vago, sem dizer quem cuida e quando'}. Sugestão para revisar:\n\n${truncate(String(r.texto), 900)}`).catch(() => {});
+      return { enviado: false };
+    }
+  }
   const msg = await formatarDireto(r.texto, { continuacao: true });
   const env = await sendText(chat.jid, msg);
   const id = env?.key?.id;
   if (!id) return { enviado: false };
   await saveMessage({ id, chatJid: chat.jid, ts: new Date(), authorJid: null, authorName: NOME, fromMe: true, kind: chat.kind, text: msg, quotedId: null, quotedText: null }).catch(() => {});
-  if (/acionar|verificar/i.test(String(r.para_equipe || ''))) await avisarChamado(chat, { resumo: r.para_equipe, acao: '', texto }).catch(() => {});
+  const reg = await registrarCompromisso(chat, comp, jaAbertos, { autor: novas[0].author_name || 'Morador', texto, resumo: r.para_equipe || r.compromisso?.o_que, jid: novas[0].author_jid });
+  // com compromisso novo a tarefa já foi para a equipe: não repete o mesmo aviso como chamado
+  if (!reg?.novo && /acionar|verificar/i.test(String(r.para_equipe || ''))) await avisarChamado(chat, { resumo: r.para_equipe, acao: '', texto }).catch(() => {});
   await setSetting(chave, new Date().toISOString());
   await sendToSuggestionGroup(
     `🤖✅ *Dei retorno no grupo — ${chat.condo_name || chat.condo_key}*\n\n👤 *${novas[0].author_name || 'Morador'}:*\n${truncate(texto, 400)}\n\n💬 *Minha resposta:*\n${truncate(msg, 900)}` +
+    (reg?.linha ? `\n\n${reg.linha}` : '') +
     (r.para_equipe ? `\n\n🛠️ *Para a equipe:* ${String(r.para_equipe).trim()}` : ''));
   return { enviado: true };
 }
@@ -242,7 +284,7 @@ export async function rodarInsistencias() {
 // ---------- chamado para a equipe verificar (grupo "Falando com a Cheru") ----------
 // Nos condomínios com resposta direta, quando há algo que a equipe precisa verificar ou acionar, a IA avisa o grupo da equipe.
 // Grupo configurável: !direto chamados = Nome do grupo. Não repete o mesmo assunto do mesmo condomínio em menos de 3 horas.
-async function grupoChamados() {
+export async function grupoChamados() {
   const nome = await getSetting('direto_grupo_chamados', 'Falando com a Cheru');
   const alvo = normalize(nome);
   const chats = (await pool.query(`SELECT jid, name FROM chats WHERE jid LIKE '%@g.us'`)).rows;
@@ -268,7 +310,7 @@ export async function avisarChamado(chat, { resumo, acao, texto }) {
   for (const k of Object.keys(mapa)) if (Date.now() - new Date(mapa[k]).getTime() > 24 * 3600 * 1000) delete mapa[k];
   mapa[chave] = new Date().toISOString();
   await setSetting('direto_chamados_enviados', JSON.stringify(mapa));
-  await iniciarAcompanhamento(chat, assunto, resumo).catch(() => {});
+  if (!(await (await import('./posicao.js')).ligado())) await iniciarAcompanhamento(chat, assunto, resumo).catch(() => {}); // posicionamento: nada de "sigo acompanhando"
   return !!g;
 }
 
@@ -299,6 +341,7 @@ que não esteja escrita na conversa por alguém da equipe. Sem "Tudo bem?", sem 
 Responda SOMENTE JSON: {"resolvido": true|false, "texto": "..."}`;
 
 export async function rodarAcompanhamentos() {
+  if (await (await import('./posicao.js')).ligado()) return; // posicionamento (29/12/2026): a IA não volta ao grupo sem fato novo
   const fila = await filaAcomp();
   if (!fila.length) return;
   const min = Number(await getSetting('direto_acompanhar_min', '60'));

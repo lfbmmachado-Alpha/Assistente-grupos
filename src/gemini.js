@@ -256,6 +256,7 @@ export async function analisar({ chat, historico, novas, interno, conhecimento =
   if (regras.length) {
     partes.push(`\nREGRAS ENSINADAS PELO LUIZ (siga sempre):\n${regras.map((r) => `- ${r}`).join('\n')}`);
   }
+  if (conhecimento.compromisso) partes.push(conhecimento.compromisso); // posicionamento: quem e quando a resposta pode prometer
   if (conhecimento.perfil) partes.push(`\nPERFIL DO CONDOMÍNIO (tirado do estudo de todas as conversas; use para ser específico, sem revelar o que for interno):\n${conhecimento.perfil}`);
   if (conhecimento.manual) partes.push(`\nMANUAL DA ALPHA PARA ESTE TIPO DE DEMANDA (tirado de casos reais da equipe; siga, abaixo apenas das regras do Luiz):\n${conhecimento.manual}`);
   if (fatos.length) {
@@ -285,7 +286,7 @@ export async function analisar({ chat, historico, novas, interno, conhecimento =
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.geminiModel}:generateContent?key=${config.geminiKey}`;
   const body = {
-    systemInstruction: { parts: [{ text: INSTRUCOES + (conhecimento.persona || '') }] },
+    systemInstruction: { parts: [{ text: (conhecimento.compromisso ? (await import('./posicao.js')).ajustarInstrucao(INSTRUCOES) : INSTRUCOES) + (conhecimento.persona || '') }] },
     contents: [{ role: 'user', parts: [{ text: partes.join('\n') }] }],
     generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
   };

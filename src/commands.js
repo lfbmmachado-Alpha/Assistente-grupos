@@ -84,6 +84,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !estudar — lê as mensagens novas agora · !estudar Nome ou !estudar tudo — relê do zero · !perfil Nome · !manual [tipo] · !achados [Nome]
 !direto ligar|desligar Nome · !direto parar — IA responde no próprio grupo (teste)
 !persona ligar|desligar|ver — identidade e jeito de atender
+!posicao — respostas com posição (quem e quando) e compromissos com moradores · !posicao desligar · !direto responsavel Nome = Fulano
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -322,6 +323,18 @@ export async function handleCommand(msg, suggestionGroup) {
         await reply(n ? `🔁 Se ninguém responder em *${n} minutos* ao que eu perguntei no grupo, pergunto uma vez ao grupo todo; se continuar em silêncio, aviso aqui.` : '🔁 Não insisto mais quando ninguém responde.');
         return true;
       }
+      if (sub === 'responsavel' || sub === 'responsável') {
+        // !direto responsavel Nome do condomínio = Fulano — quem a IA diz que vai ao condomínio (quando ele não está no quadro de vistorias)
+        const POS = await import('./posicao.js');
+        const [nc, quem] = nomeC.split('=').map((x) => (x || '').trim());
+        const achados = nc ? (await listCondos()).filter((x) => normalize(x.condo_name || '').includes(normalize(nc))) : [];
+        const c = achados.find((x) => normalize(x.condo_name || '') === normalize(nc)) || (achados.length === 1 ? achados[0] : null);
+        if (!c) { await reply(achados.length > 1 ? `Mais de um condomínio com esse nome: ${achados.map((x) => x.condo_name).join(', ')}. Escreva o nome completo.` : 'Use: !direto responsavel Nome do condomínio = Fulano'); return true; }
+        if (nomeC.includes('=')) await POS.definirResponsavel(c.condo_key, quem || null);
+        const atual = await POS.responsavel({ condo_key: c.condo_key });
+        await reply(atual ? `👤 *${c.condo_name}:* nas respostas, quem vai ao condomínio é *${atual}*. As tarefas vão para o grupo dele(a) e para o grupo de chamados.` : `👤 *${c.condo_name}* está sem responsável definido: a resposta dirá "alguém da nossa equipe". Para definir: !direto responsavel ${c.condo_name} = Fulano`);
+        return true;
+      }
       if (sub === 'chamados') {
         const g = args.slice(1).join(' ').replace(/^=\s*/, '').trim();
         if (g) { await setSetting('direto_grupo_chamados', g); await reply(`🔧 Chamados para verificar vão para o grupo *${g}* (preciso estar nele).`); return true; }
@@ -357,6 +370,23 @@ export async function handleCommand(msg, suggestionGroup) {
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
       await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto acompanhar 60 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
+      return true;
+    }
+
+    case 'posicao':
+    case 'posição':
+    case 'posicionamento':
+    case 'compromissos': {
+      // !posicao [ligar|desligar] — resposta com posição (quem e quando) em vez de retorno vago; lista os compromissos com moradores
+      const POS = await import('./posicao.js');
+      const sub = normalize(args[0] || '');
+      if (/^(deslig|ligar|liga)/.test(sub)) {
+        const liga = !/^deslig/.test(sub);
+        await setSetting('posicionamento', liga ? 'sim' : 'nao');
+        await reply(liga ? '🧭 *Posicionamento ligado.* As respostas dizem quem cuida e quando; não volto ao grupo sem fato novo.' : '🧭 *Posicionamento desligado.* Voltam as respostas e os retornos de antes ("registrei e avisei a equipe", retorno periódico). Nada foi apagado.');
+        return true;
+      }
+      await reply(await POS.textoStatus());
       return true;
     }
 

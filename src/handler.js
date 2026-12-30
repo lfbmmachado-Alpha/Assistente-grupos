@@ -106,6 +106,12 @@ async function processar(d) {
         msg.text = t;
         await sendToSuggestionGroup(`🎤 _Entendi:_ ${t}`);
       }
+      // resposta (citação) a uma tarefa de compromisso com moradores que veio para cá (urgência, ou sem grupo da equipe): novo dia ou resultado
+      if (msg.quotedId) {
+        const POS = await import('./posicao.js');
+        const c = (await POS.ligado()) ? await POS.tarefaCitada(msg.quotedId).catch(() => null) : null;
+        if (c && (await POS.tratarRespostaTarefa(msg, c)) !== 'outro') return;
+      }
       // resposta (citação) a uma sugestão: reescreve conforme o pedido e aprende se for preferência geral
       if ((msg.quotedId || msg.quotedText) && (await talvezRefinar(msg))) return;
       if (await tratarResposta(msg)) return;
@@ -129,6 +135,20 @@ async function processar(d) {
 
   const chat = await garantirChat(msg);
   if (!chat) return;
+
+  // Posicionamento: alguém da equipe respondeu (citando) a uma tarefa de compromisso com moradores → novo dia ou resultado.
+  // Só vale em grupo interno (grupo do vistoriador, grupo de chamados, grupo de sugestões): é onde as tarefas são enviadas.
+  if (msg.isGroup && msg.quotedId && !msg.text.startsWith('!')) {
+    try {
+      const POS = await import('./posicao.js');
+      const c = (await POS.ligado()) ? await POS.tarefaCitada(msg.quotedId) : null;
+      if (c) {
+        const r = await POS.tratarRespostaTarefa(msg, c);
+        console.log(`[recebida] interno "${chat.name || msg.chatJid}" (resposta a compromisso #${c.id}) → ${r}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
+        if (r !== 'outro') return;
+      }
+    } catch (e) { console.error('[posição] resposta à tarefa', e.message); } // falha aqui nunca pode parar a leitura dos grupos
+  }
 
   // Grupo interno "Portão Manual": vídeo de como colocar o portão no manual → baixa no controle. A IA só lê esse grupo
   // (não é condomínio: não gera sugestão, ida nem pendência, e nada é respondido nele).
@@ -341,7 +361,11 @@ export async function executarAnalise(chat, msgs) {
   try {
     const { textoPersona } = await import('./persona.js');
     const { diretoLigado } = await import('./direto.js');
-    conhecimento.persona = await textoPersona({ direto: await diretoLigado(chat) });
+    const direto = await diretoLigado(chat);
+    conhecimento.persona = await textoPersona({ direto });
+    // posicionamento: o que a resposta pode prometer (quem e quando) e o que já está combinado com os moradores
+    const { blocoCompromisso } = await import('./posicao.js');
+    conhecimento.compromisso = await blocoCompromisso(chat, { direto });
   } catch (e) { console.error('[persona]', e.message); }
   const a = await analisar({ chat, historico, novas, interno, conhecimento });
   console.log(`[análise] "${chat.name}" → ${a?.precisa_atencao ? 'AVISAR' : 'não precisa'} (${a?.categoria || '-'}, ${a?.urgencia || '-'}) ${a?.resumo || ''}`);
@@ -372,6 +396,7 @@ export async function executarAnalise(chat, msgs) {
         a.falta_saber = r.falta_saber;
         a.envio_direto = r.envio_direto;
         a.chamado = r.chamado;
+        a.compromisso = r.compromisso;
         if (r.nota_interna) a.nota_interna = r.nota_interna;
         console.log(`[resolver] "${chat.name}" → dossiê ${r.usou.dossie ? 'sim' : 'não'}, ${r.usou.casos} caso(s) parecido(s), ${r.usou.correcoes} correção(ões)`);
       }
@@ -383,7 +408,7 @@ export async function executarAnalise(chat, msgs) {
     const { tentarRespostaDireta } = await import('./direto.js');
     const d = await tentarRespostaDireta(chat, novas, a);
     // chamado que precisa de verificação: avisa o grupo da equipe (Falando com a Cheru), tenha a IA respondido sozinha ou não
-    if (a.chamado?.abrir) {
+    if (a.chamado?.abrir && !d.compromisso) { // com compromisso novo, a tarefa já foi para o responsável e para o grupo de chamados
       const { avisarChamado } = await import('./direto.js');
       await avisarChamado(chat, { resumo: a.chamado.resumo || a.resumo, acao: a.acao_interna, texto: novas.map((m) => m.text).join(' ') }).catch((e) => console.error('[chamado]', e.message));
     }
@@ -393,6 +418,21 @@ export async function executarAnalise(chat, msgs) {
 
   await markPending([...ids], a.resumo || null);
   await notificar(chat, novas, a);
+}
+
+// Posicionamento: a sugestão diz quem vai e quando. O cartão mostra o que ela promete, para ninguém enviar sem poder cumprir.
+async function linhaCompromisso(chat, a) {
+  try {
+    const POS = await import('./posicao.js');
+    if (!(await POS.ligado()) || !chat.condo_key) return '';
+    if (POS.VAGO.test(a.sugestao)) return '\n\n⚠️ _A sugestão saiu vaga (sem dizer quem cuida e quando). Antes de enviar, troque pelo que vai ser feito e o dia._';
+    const hoje = POS.diaBR(), dia = POS.proximoDiaUtil(hoje);
+    const abertos = await POS.abertos(chat.condo_key).catch(() => []);
+    const c = POS.conferir(a.compromisso, a.sugestao, { hoje, dias: [dia, ...abertos.map((x) => x.para)] });
+    if (!c) return '';
+    if (!c.diaOk) return `\n\n📌 *Esta resposta promete um dia fora do padrão ("${c.dia}").* Confira antes de enviar.`;
+    return `\n\n📌 *Esta resposta promete:* ${POS.fraseCompromisso(c, { quem: await POS.responsavel(chat), dia, hoje })}. Só envie se for cumprir; se o dia ou a pessoa for outro, troque antes de enviar.`;
+  } catch { return ''; }
 }
 
 const ICONE = { alta: '🔴', media: '🟡', baixa: '🟢' };
@@ -414,6 +454,7 @@ async function notificar(chat, novas, a) {
     (a.acao_interna ? `\n\n🛠️ *Para resolver:* ${a.acao_interna}` : '') +
     (a.nota_interna ? `\n\n🔎 _${a.nota_interna}_` : '') +
     (a.falta_saber ? `\n\n❓ _Falta eu saber: ${a.falta_saber}_` : '') +
+    (a.sugestao ? await linhaCompromisso(chat, a) : '') +
     (a.sugestao ? '\n\n💬 Sugestão na próxima mensagem 👇' : '');
 
   await sendToSuggestionGroup(cabecalho);
