@@ -85,6 +85,7 @@ Citando um condomínio, ela foca nele — ex.: _como está o clima no Floresta?_
 !direto ligar|desligar Nome · !direto parar — IA responde no próprio grupo (teste)
 !persona ligar|desligar|ver — identidade e jeito de atender
 !posicao — respostas com posição (quem e quando) e compromissos com moradores · !posicao desligar · !direto responsavel Nome = Fulano
+!porque Nome — por que um grupo não teve sugestão · !reanalisar Nome — gera a sugestão agora
 !retencao — por quanto tempo guarda as mensagens (padrão: para sempre) · !fotos ligar|desligar — foto sem aviso abre ida? · !naoequipe Nome — pessoa que NÃO é da Alpha (não conta como vistoria) · !resolver ligar|desligar — sugestão que tenta resolver na 1ª resposta · !resolver ver Nome — dossiê do condomínio
 !carteira remover Nome, Nome — tira condomínios do quadro
 !carteira incluir Nome = Vistoriador — inclui ou troca o responsável
@@ -370,6 +371,29 @@ export async function handleCommand(msg, suggestionGroup) {
       const nomes = (await listCondos()).filter((x) => l.includes(x.condo_key)).map((x) => x.condo_name);
       const pausa = (await getSetting('resposta_direta_pausa')) === 'sim';
       await reply(`🤖 Resposta direta no grupo: ${nomes.length ? `*${nomes.join(', ')}*` : '*nenhum condomínio*'}${pausa ? ' (PARADA)' : ''}.\n!direto ligar Nome · !direto desligar Nome · !direto teste Nome · !direto espera 20 · !direto insistir 15 · !direto acompanhar 60 · !direto chamados = Grupo · !direto parar · !direto voltar · !direto assinatura Texto`);
+      return true;
+    }
+
+    case 'porque':
+    case 'porquê':
+    case 'diagnostico':
+    case 'diagnóstico': {
+      // !porque Nome do condomínio — por que a última mensagem do grupo teve (ou não teve) sugestão
+      const nome = args.join(' ').trim();
+      if (!nome) { await reply('Use: *!porque Nome do condomínio* — mostro o que impediu (ou não) a sugestão no grupo.'); return true; }
+      const { diagnostico } = await import('./porque.js');
+      await reply(truncate(await diagnostico(nome), 3800));
+      return true;
+    }
+    case 'reanalisar':
+    case 'reanalise':
+    case 'reanálise': {
+      // !reanalisar Nome do condomínio — analisa agora as mensagens de morador sem resposta; só gera sugestão, nunca escreve no grupo
+      const nome = args.join(' ').trim();
+      if (!nome) { await reply('Use: *!reanalisar Nome do condomínio*'); return true; }
+      await reply('🔎 Analisando...');
+      const { reanalisar } = await import('./porque.js');
+      await reply(await reanalisar(nome));
       return true;
     }
 

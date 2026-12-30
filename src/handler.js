@@ -305,7 +305,7 @@ function agendarAnalise(msg, chat, espera = config.debounceSeconds) {
   atual.chat = chat;
   atual.timer = setTimeout(() => {
     pendentesPorChat.delete(msg.chatJid);
-    executarAnalise(atual.chat, atual.msgs).catch((e) => console.error('[análise]', e.message));
+    executarAnalise(atual.chat, atual.msgs).catch((e) => { console.error('[análise]', e.message); desfecho(atual.chat?.jid, 'erro na análise', e.message); });
   }, espera * 1000);
   pendentesPorChat.set(msg.chatJid, atual);
 }
@@ -327,17 +327,21 @@ export function equipeConversando(msgs, refTs, minutos) {
   });
 }
 
-export async function executarAnalise(chat, msgs) {
+// Desfecho de cada análise, por grupo: é o que o comando !porque mostra ("por que não veio sugestão?")
+const desfecho = (jid, r, d) => { import('./porque.js').then((P) => P.anotar(jid, r, d)).catch(() => {}); return { r, d: d || '' }; };
+
+// opc.semDireto: só gera sugestão (reanálise pedida pelo gestor) — não responde no grupo nem dá retorno de cortesia
+export async function executarAnalise(chat, msgs, opc = {}) {
   const ids = new Set(msgs.map((m) => m.id));
   const todas = await recentMessages(chat.jid, config.contextMessages + msgs.length);
   const novas = todas.filter((m) => ids.has(m.id));
-  if (!novas.length) return;
+  if (!novas.length) return { r: 'sem mensagens para analisar', d: '' };
   const ultimaTs = new Date(novas[novas.length - 1].ts).getTime();
 
   // Se você já respondeu depois da última mensagem, não notifica
   if (todas.some((m) => m.from_me && new Date(m.ts).getTime() > ultimaTs)) {
     console.log(`[análise] "${chat.name}" → equipe já respondeu, sem aviso`);
-    return;
+    return desfecho(chat.jid, 'a equipe já tinha respondido', '');
   }
 
   const historico = todas.filter((m) => !ids.has(m.id) && new Date(m.ts).getTime() <= ultimaTs);
@@ -371,12 +375,12 @@ export async function executarAnalise(chat, msgs) {
   console.log(`[análise] "${chat.name}" → ${a?.precisa_atencao ? 'AVISAR' : 'não precisa'} (${a?.categoria || '-'}, ${a?.urgencia || '-'}) ${a?.resumo || ''}`);
   if (!a?.precisa_atencao) {
     // grupos com resposta direta: o morador respondeu à IA ("já resolveu", "obrigada")? ela agradece e fecha o assunto
-    try {
+    if (!opc.semDireto) try {
       const { retornoCortesia } = await import('./direto.js');
       const c = await retornoCortesia(chat, novas, historico);
       if (c.enviado) console.log(`[direto] "${chat.name}" → retorno de cortesia enviado`);
     } catch (e) { console.error('[direto] cortesia', e.message); }
-    return;
+    return a ? desfecho(chat.jid, 'a IA julgou que não precisava de resposta', a.resumo || a.categoria || '') : desfecho(chat.jid, 'erro da IA', 'a IA não devolveu a análise');
   }
 
   // colaborador da Alpha conduzindo a conversa: mantém o aviso, mas sem sugestão nem resposta da IA
@@ -404,7 +408,7 @@ export async function executarAnalise(chat, msgs) {
   }
 
   // Resposta direta no grupo: só nos condomínios ligados pelo Luiz (!direto) e só quando as travas deixam
-  try {
+  if (!opc.semDireto) try {
     const { tentarRespostaDireta } = await import('./direto.js');
     const d = await tentarRespostaDireta(chat, novas, a);
     // chamado que precisa de verificação: avisa o grupo da equipe (Falando com a Cheru), tenha a IA respondido sozinha ou não
@@ -412,12 +416,13 @@ export async function executarAnalise(chat, msgs) {
       const { avisarChamado } = await import('./direto.js');
       await avisarChamado(chat, { resumo: a.chamado.resumo || a.resumo, acao: a.acao_interna, texto: novas.map((m) => m.text).join(' ') }).catch((e) => console.error('[chamado]', e.message));
     }
-    if (d.enviado) { console.log(`[direto] "${chat.name}" → respondido no grupo`); return; }
+    if (d.enviado) { console.log(`[direto] "${chat.name}" → respondido no grupo`); return desfecho(chat.jid, 'a Ana respondeu direto no grupo', a.resumo || ''); }
     if (d.motivo) { a.nota_interna = `⏸️ Não respondi sozinha no grupo: ${d.motivo}.${a.nota_interna ? ` ${a.nota_interna}` : ''}`; console.log(`[direto] "${chat.name}" → segurou: ${d.motivo}`); }
   } catch (e) { console.error('[direto]', e.message); }
 
   await markPending([...ids], a.resumo || null);
   await notificar(chat, novas, a);
+  return desfecho(chat.jid, a.sugestao ? 'sugestão enviada ao grupo de sugestões' : 'aviso enviado sem sugestão de resposta', a.resumo || '');
 }
 
 // Posicionamento: a sugestão diz quem vai e quando. O cartão mostra o que ela promete, para ninguém enviar sem poder cumprir.
