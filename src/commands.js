@@ -399,7 +399,9 @@ export async function handleCommand(msg, suggestionGroup) {
           if (/^deslig/.test(normalize(resto))) atuais.delete(tipo); else atuais.add(tipo);
           await setSetting('consulta_tipos', [...atuais].join(',')); await reply(await SIS.textoStatus()); return true;
         }
-        const [nomeC, ...pq] = resto.split('|');
+        const [nomeC, ...pq0] = resto.split('|');
+        const detalhe = pq0.length > 1 && /^detalh/.test(normalize(pq0[pq0.length - 1])); // "... | detalhe" mostra os lançamentos
+        const pq = detalhe ? pq0.slice(0, -1) : pq0;
         const pergunta = pq.join('|').trim();
         if (!nomeC.trim() || pergunta.length < 5) { await reply(`Use: *!consulta ${tipo} Nome do condomínio | pergunta*\nEx.: !consulta contas Josina | por que o síndico profissional veio 1.200 em novembro?`); return true; }
         const r0 = await acharCondo(nomeC.trim());
@@ -407,7 +409,10 @@ export async function handleCommand(msg, suggestionGroup) {
         if (!SIS.configurado()) { await reply(await SIS.textoStatus()); return true; }
         await reply(`🔎 Consultando ${SIS.NOME[tipo]} de ${r0.condo.condo_name}...${tipo === 'atas' ? ' (atas levam alguns minutos)' : ''}`);
         const r = await SIS.consultar({ tipo, condominio: r0.condo.condo_name, pergunta, origem: 'pedido' });
-        await reply(r.ok ? truncate(`📚 *${SIS.NOME[tipo]} — ${r.condominio}*\n\n${r.texto}`, 3900) : `📚 Não consegui consultar: ${r.erro}.`);
+        if (!r.ok) { await reply(`📚 Não consegui consultar: ${r.erro}.`); return true; }
+        // pedido do Luiz (30/12/2026): resposta objetiva, sem informação demais; os lançamentos só quando ele pede
+        await reply(detalhe ? truncate(`📚 *${SIS.NOME[tipo]} — ${r.condominio}*\n\n${r.texto}`, 3900)
+          : `📚 *${r.condominio}*\n\n${truncate(await SIS.respostaObjetiva(r, pergunta), 1200)}${tipo === 'contas' ? '\n\n_Lançamentos: repita o comando com *| detalhe* no fim._' : ''}`);
         return true;
       }
       await reply(await SIS.textoStatus());

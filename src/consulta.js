@@ -58,9 +58,10 @@ conversas recentes, base de conhecimento e pendências.
   "quais têm mais ida extra ou mais pedido") se respondem com a seção TEMPO E DEMANDA POR CONDOMÍNIO dos dados. "Tempo" é o tempo no prédio;
   quando ajudar, mostre também as idas extras e as mensagens, que são trabalho que o relógio não mede. Se o período não foi dito, use este mês.
 - Se a medida pedida não existir nos dados, diga isso em UMA frase e responda com a medida mais próxima, dizendo qual é. Não troque a pergunta por outra.
-- Quando houver um bloco CONSULTA AO SISTEMA DA ALPHA (contas pagas, convenção ou atas lidas agora no Superlógica), a resposta parte dele: explique com
-  os meses, datas e valores como estão (ex.: "setembro ficou sem pagamento; outubro pagou setembro; novembro pagou outubro e novembro, por isso R$ 1.200").
-  Não invente o motivo do que aconteceu; e, se couber, termine com um texto curto que a equipe pode enviar ao morador.
+- Quando houver um bloco CONSULTA AO SISTEMA DA ALPHA (contas pagas, convenção ou atas lidas agora no Superlógica), a resposta parte dele e é OBJETIVA
+  (pedido do Luiz): no máximo 4 linhas, a conclusão primeiro e depois o fato que a explica, só com os meses e valores que respondem à pergunta
+  (ex.: "O valor mensal não mudou. Novembro teve dois pagamentos porque setembro ficou sem pagamento."). Não liste lançamentos, não conte o ano inteiro
+  e não invente o motivo do que aconteceu. Detalhe só se ele pedir.
 - Perguntas sobre a EQUIPE ("quantas vistorias o Carlos fez?", "quantas horas?", "quantas idas extras?", "quem está mais atrasado?",
   "como estão as leituras do Nathan?") se respondem com os DADOS DA OPERAÇÃO: dê os números (vistorias, idas extras, total de idas,
   horas em condomínio, jornada em campo, dias em campo, condomínios visitados, % do quadro, leituras, pedidos no vácuo), diga o período

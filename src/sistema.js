@@ -79,7 +79,7 @@ export async function consultar({ tipo, condominio, pergunta, origem = 'auto' })
     else if (!res.ok) r = { ok: false, erro: String(j.erro || `o condo-bot respondeu erro ${res.status}`).slice(0, 220) };
     else if (j.ok === false) r = { ok: false, erro: String(j.erro || 'condomínio não encontrado no Superlógica').slice(0, 220), motivo: j.motivo };
     else if (!nomesBatem(condominio, j.condominio?.nome)) r = { ok: false, erro: `o Superlógica devolveu outro condomínio ("${j.condominio?.nome || '?'}") para "${condominio}": não usei`, motivo: 'condominio' };
-    else r = { ok: true, tipo, condominio: j.condominio?.nome || condominio, texto: String(j.texto || '').slice(0, 7500), vazio: !!j.vazio, contas: Array.isArray(j.contas) ? j.contas.map((c) => ({ conta: c.conta, achados: c.achados || [] })) : [], periodo: j.periodo || null, pagina: j.pagina || null, fontes: j.fontes || [] };
+    else r = { ok: true, tipo, condominio: j.condominio?.nome || condominio, texto: String(j.texto || '').slice(0, 7500), vazio: !!j.vazio, contas: Array.isArray(j.contas) ? j.contas.map((c) => ({ conta: c.conta, achados: c.achados || [], porMes: Array.isArray(c.porMes) ? c.porMes : [] })) : [], periodo: j.periodo || null, pagina: j.pagina || null, fontes: j.fontes || [] };
   } catch (e) {
     r = { ok: false, erro: /abort|timeout/i.test(`${e.name} ${e.message}`) ? `o condo-bot não respondeu a tempo (${Math.round(ESPERA[tipo] / 1000)}s)` : `não consegui falar com o condo-bot (${String(e.message).slice(0, 80)})` };
   }
@@ -92,21 +92,54 @@ const COMO_USAR = `COMO USAR ESTA CONSULTA: são FATOS deste condomínio, lidos 
 datas e valores exatamente como estão acima (ex.: "em setembro não houve pagamento; em outubro foi paga a de setembro; em novembro foram pagas as de
 outubro e novembro, por isso aparecem R$ 1.200,00"). NÃO invente o motivo do que aconteceu (por que um mês ficou sem pagamento, por que o valor mudou):
 se o motivo não estiver nos fatos, diga só o que aconteceu. Não acrescente valor, data ou artigo que não esteja acima. Se os fatos não respondem à
-pergunta, diga o que falta e use o compromisso de RESPOSTA. Com estes fatos na mão, NÃO escreva "vou verificar". Em "envio_direto", "pode" é sempre false:
-resposta com dado do sistema passa por revisão antes de ir ao grupo.`;
+pergunta, diga o que falta e use o compromisso de RESPOSTA. Com estes fatos na mão, NÃO escreva "vou verificar".
+RESPOSTA OBJETIVA (pedido do Luiz): depois da saudação, no máximo 3 frases curtas — a conclusão primeiro ("o valor mensal não mudou"), depois o fato que
+a explica (só os meses e valores que respondem à dúvida). Não liste lançamentos, não conte o ano inteiro, não acrescente o que não foi perguntado.
+Em "envio_direto", "pode" é sempre false: resposta com dado do sistema passa por revisão antes de ir ao grupo.`;
 export const blocoDe = (r) => `\nCONSULTA AO SISTEMA DA ALPHA (${NOME[r.tipo]}; condomínio no Superlógica: ${r.condominio}):\n${r.texto}\n\n${COMO_USAR}`;
 
 export const blocoConversa = (r) => `CONSULTA AO SISTEMA DA ALPHA (${NOME[r.tipo]}; condomínio no Superlógica: ${r.condominio}) — fatos lidos agora:\n${r.texto}\n` +
-  '(Responda a pergunta a partir destes fatos, com meses, datas e valores exatamente como estão. Não invente o motivo do que aconteceu: diga só o que os lançamentos mostram.)';
+  '(Responda a pergunta a partir destes fatos, de forma OBJETIVA: no máximo 4 linhas, a conclusão primeiro e depois o fato que a explica, só com os meses e valores que respondem à pergunta. Não liste lançamentos nem conte o ano inteiro; detalhe só se o Luiz pedir. Não invente o motivo do que aconteceu.)';
 
-// linha do cartão de sugestão: o que foi consultado e o que chamou atenção, para quem revisa conferir
+// Resumo curto de uma conta (pedido do Luiz: objetivo, sem informação demais): só os últimos 6 meses
+const reais = (v) => `R$ ${(Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d),)/g, '.')}`;
+export function resumoConta(x) {
+  const pm = x.porMes || [];
+  const i0 = pm.findIndex((m) => m.qtd > 0);
+  if (i0 < 0) return `conta *${x.conta}*: sem pagamento no período`;
+  const rec = pm.slice(Math.max(i0, pm.length - 6));
+  const sem = rec.filter((m, i) => m.qtd === 0 && i < rec.length - 1).map((m) => m.mes); // o mês corrente ainda pode ser pago
+  const mais = rec.filter((m) => m.qtd >= 2).map((m) => `${m.mes} (${m.qtd}, somando ${reais(m.pago)})`);
+  const partes = [];
+  if (sem.length) partes.push(`sem pagamento em ${sem.join(' e ')}`);
+  if (mais.length) partes.push(`mais de um pagamento em ${mais.join(' e ')}`);
+  return `conta *${x.conta}*: ${partes.length ? partes.join('; ') : 'um pagamento por mês nos últimos 6 meses'}`;
+}
+
+// linha do cartão de sugestão: o que foi consultado, em uma linha, para quem revisa conferir
 export function linhaCartao(c) {
   if (!c) return '';
   if (!c.ok) return `\n\n📚 _Tentei consultar o sistema (${NOME[c.tipo] || c.tipo}) e não consegui: ${c.erro}. A sugestão saiu sem esses dados._`;
   const det = c.tipo === 'contas'
-    ? (c.contas.length ? c.contas.map((x) => `conta *${x.conta}*${x.achados.length ? `\n${x.achados.slice(0, 3).map((a) => `   • ${a}`).join('\n')}` : ''}`).join('\n') : 'não identifiquei a conta citada; usei a lista geral de contas')
-    : c.tipo === 'convencao' ? `resposta tirada da convenção/regimento${c.pagina ? ` (página ${c.pagina})` : ''}` : `resposta tirada das atas${c.fontes.length ? `: ${c.fontes.slice(0, 3).join('; ')}` : ''}`;
-  return `\n\n📚 *Consultei o sistema* (${NOME[c.tipo]} — ${c.condominio}${c.periodo ? `, ${c.periodo.de} a ${c.periodo.ate}` : ''}):\n${det}\n_Confira antes de enviar. A Ana nunca envia sozinha resposta com dado do sistema._`;
+    ? (c.contas.length ? c.contas.map(resumoConta).join(' · ') : 'não identifiquei a conta citada; usei a lista geral de contas')
+    : c.tipo === 'convencao' ? `convenção/regimento${c.pagina ? `, página ${c.pagina}` : ''}` : `atas${c.fontes.length ? `: ${c.fontes.slice(0, 2).join('; ')}` : ''}`;
+  return `\n\n📚 *Consultei o Superlógica* — ${det}. _Confira antes de enviar._`;
+}
+
+// Resposta objetiva para o gestor (!consulta): 2 ou 3 frases; o texto completo só com "| detalhe"
+const INSTR_OBJETIVA = `Você responde ao gestor de uma administradora de condomínios, no WhatsApp, a partir de fatos lidos agora no sistema financeiro.
+Responda a PERGUNTA em no máximo 3 frases curtas: a conclusão primeiro, depois o fato que a explica, só com os meses e valores que respondem à pergunta.
+Não liste lançamentos, não conte o ano inteiro, não repita a pergunta, não dê recomendação. Não invente o motivo do que aconteceu: diga só o que os
+lançamentos mostram. Se os fatos não respondem à pergunta, diga em uma frase o que falta. Negrito do WhatsApp é com um asterisco de cada lado.`;
+export async function respostaObjetiva(r, pergunta) {
+  if (r.tipo !== 'contas' || r.vazio) return String(r.texto || '').split('\n').slice(1).join('\n').trim() || r.texto; // convenção e atas já vêm curtas do condo-bot
+  try {
+    const { gerarTexto } = await import('./gemini.js');
+    const t = await gerarTexto(INSTR_OBJETIVA, `PERGUNTA: ${pergunta}\n\nFATOS:\n${r.texto}`, { maxTokens: 2048, tarefa: 'Consulta ao sistema (resposta objetiva)' });
+    const limpo = String(t || '').replace(/\*{2,}/g, '*').trim();
+    if (limpo.length > 15) return limpo;
+  } catch (e) { console.error('[sistema] resposta objetiva', e.message); }
+  return r.contas.length ? r.contas.map(resumoConta).join('\n') : r.texto; // IA fora do ar: o resumo de uma linha
 }
 
 // ---------- sugestões: a mensagem do morador pede consulta? ----------
@@ -142,6 +175,6 @@ export async function textoStatus() {
     `Nas sugestões, automática para: ${auto.length ? auto.map((t) => NOME[t]).join(', ') : 'nada'}${auto.includes('atas') ? '' : ' (atas só quando você pergunta aqui: leva minutos)'}\n` +
     `Hoje — automáticas: ${linha('auto')} · a pedido: ${linha('pedido')} · falhas: ${u.falhas || 0}\n` +
     `Limite de consultas automáticas por dia: ${await limiteDiario()}\n\n` +
-    '*!consulta contas Nome | pergunta* (ou convencao, atas) — consulta agora e mostra o que voltou\n' +
+    '*!consulta contas Nome | pergunta* (ou convencao, atas) — resposta objetiva; com *| detalhe* no fim, mostra os lançamentos\n' +
     '*!consulta desligar* · *!consulta limite 40* · *!consulta atas ligar* (atas também nas sugestões)';
 }
