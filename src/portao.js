@@ -490,6 +490,9 @@ export async function definirGrupoExtra(tipo, nome) { // tipo: acervo | envio
   return g;
 }
 export async function ehGrupoAcervo(chatJid) { const j = await getSetting('portao_acervo'); return !!j && j === chatJid; }
+// vídeo recebido e ainda sem condomínio (para aceitar o nome em resposta ao vídeo, no grupo de sugestões)
+export async function videoPendente(id) { if (!id) return false; await tabelas(); return (await q(`SELECT 1 FROM portao_msgs WHERE id = $1 AND video AND chave IS NULL`, [id])).rows.length > 0; }
+export async function marcarAvisado(id) { await q(`UPDATE portao_msgs SET avisado = TRUE, avisado_em = now() WHERE id = $1`, [id]).catch(() => {}); }
 async function grupoEnvio() {
   let jid = await getSetting('portao_envio');
   if (!jid) { const g = await definirGrupoExtra('envio', 'Sindicancia geral'); jid = g?.jid || null; }

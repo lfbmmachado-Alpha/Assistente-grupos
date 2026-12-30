@@ -90,6 +90,30 @@ async function processar(d) {
       console.log(`[equipe] ${msg.authorName || ids[0]} reconhecido pelo grupo de sugestões`);
       if (msg.text.startsWith('!') && (await handleCommand(msg, suggestionGroup))) return;
     }
+    // Vídeo do portão no manual enviado AQUI pelo gestor (pedido do Luiz, 30/12/2026): vai para o acervo do Dropbox.
+    // O nome do condomínio vem na legenda; se faltar, basta responder ao vídeo com o nome. Quem já tem baixa mantém a data.
+    try {
+      const P = await import('./portao.js');
+      const video = P.ehVideo(msg);
+      if (video || (msg.quotedId && !msg.text.startsWith('!') && (await P.videoPendente(msg.quotedId)))) {
+        if (msg.fromMe) { await new Promise((r) => setTimeout(r, 2000)); if (sentIds.has(msg.id)) return; } // vídeo enviado pelo próprio sistema
+        const r = await P.tratarMensagemGrupo(msg, { acervo: true });
+        console.log(`[recebida] sugestões (vídeo do portão) → ${r?.tipo || 'erro'}: ${msg.text.slice(0, 60).replace(/\n/g, ' ')}`);
+        if (r?.tipo === 'baixa') {
+          const nomes = (r.itens || []).map((i) => i.nome).join(', ');
+          const { conectado } = await import('./dropbox.js');
+          await sendToSuggestionGroup((await conectado())
+            ? `✅ *Portão no manual:* recebi o vídeo de *${nomes}*. Estou guardando no Dropbox.`
+            : `⚠️ *Portão no manual:* registrei o vídeo de *${nomes}*, mas o Dropbox não está conectado, então ele *não foi guardado*. Mande *!dropbox* para ver como conectar.`);
+        } else if (r?.tipo === 'pendente') {
+          await P.marcarAvisado(msg.id);
+          await sendToSuggestionGroup('❔ *Portão no manual:* não reconheci o condomínio. *Responda a este vídeo* com o nome do condomínio (ou mande de novo com o nome na legenda).');
+        } else if (r?.tipo === 'nada' && !video) {
+          await sendToSuggestionGroup(`❔ *Portão no manual:* não reconheci nenhum condomínio em "${truncate(msg.text, 60)}". Responda ao vídeo com o nome como está na lista (*!portao* mostra).`);
+        }
+        return;
+      }
+    } catch (e) { console.error('[portão] vídeo no grupo de sugestões', e.message); } // falha aqui não pode parar o grupo de sugestões
     if (msg.fromMe) {
       // Mensagem do próprio número da IA: pode ser você digitando no aparelho dela, ou uma resposta do sistema.
       // As do sistema começam com emoji; espera um pouco para o id de envio ser registrado e confere de novo.
